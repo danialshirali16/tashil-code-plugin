@@ -1,13 +1,13 @@
 # Layout Composer — How It Works (Developer Guide)
 
 Status: Active
-Last updated: 2026-07-31
-Companion: [decisions](layout-composer-decisions.md) (supported-node matrix) · [archived roadmap](archive/layout-composer-roadmap.md) · [user guide](inspect-frame.md)
+Last updated: 2026-12-13
+Companion: [decisions](layout-composer-decisions.md) (supported-node matrix) · [archived roadmap](archive/layout-composer-roadmap.md)
 
 The Layout Composer generates one complete styled-components `.tsx` module for
 a selected frame, group, section, or text layer — including its visible inner
 layout layers and connected Tashil components. It is the **Tashil UI** language
-in Dev Mode and the **Inspect Code** screen in the plugin.
+in Dev Mode.
 
 ## At a glance
 
@@ -69,8 +69,10 @@ only place that touches Figma types.
    omitted") carries a `reason: LayoutDiagnosticReason`. Placeholder causes
    include `unsupported-node`, `unsupported-root`, `unsupported-paint`,
    `missing-main-component`, `unconnected-instance`, `invalid-connection`,
-   `node-limit`, `depth-limit`, `css-unavailable`, `root-fixed-size-omitted`.
-   The emitter renders it as a sanitized JSX comment.
+   `node-limit`, `depth-limit`, `css-unavailable`, `root-fixed-size-omitted`;
+   `unsupported-transform` is a warning-only diagnostic on a node that is
+   still generated (see rule 9). The emitter renders a placeholder as a
+   sanitized JSX comment.
 5. **`formatTokenName('lower-hyphen')` is the shared CSS-variable naming contract.**
    `figma-layout-extractor.ts` imports it from `../sync-tokens/serialize` to
    build `--<name>`. Keep this in sync with Sync Tokens so generated variable
@@ -90,14 +92,28 @@ only place that touches Figma types.
    'lower-underscore')`; mixed runs are comma-joined (e.g.
    `title_xl, body_small`). `font-style` is intentionally retained. Layers
    with no text style are byte-identical to before.
+9. **Transforms and paragraph wrap are detected explicitly.**
+   `pushTransformDiagnostic` runs for every root and child
+   (`traverseRoot`/`traverseChild`). A non-zero `rotation` (|rotation| >
+   0.01°), a non-identity `relativeTransform` linear part (tolerance 0.001),
+   a `transform3d` whose type is not `NONE`, or a non-null `scene3d` emits an
+   `unsupported-transform` warning diagnostic. The node is still generated
+   flat and the diagnostic is reported in `GeneratedLayout.diagnostics`
+   (counted by `fidelity.omittedDeclarations`) — transform geometry is never
+   silently emitted as if it were flat. For text, a `textWrapStyle` of
+   `BALANCE` or `PRETTY` appends `text-wrap: balance|pretty` only when
+   Figma's CSS has no `text-wrap` declaration (`applyTextWrapStyle`); `AUTO`
+   emits nothing. `font-variation-settings` is not special-cased: every
+   non-empty declaration from `getCSSAsync()` passes through, so
+   variable-font axes survive.
 
 ## Gotchas
 
 - **Two import collectors exist.** `tsx-emitter.ts` has its own
   `collectImports`/`createImportAliases`/`renderComponentImport` for the layout
   module; `imports.ts`'s `renderImportLines`/`collectByPath` serve other call
-  sites (including `inspect/usage-snippet.ts` and the semantic resolver). Don't
-  assume changing one changes the other.
+  sites (including `usage-snippet.ts` and the semantic resolver). Don't assume
+  changing one changes the other.
 - **Component-name collisions are suffixed `Layout`.** If the generated base
   component name collides with an imported name, it becomes `<Name>Layout`.
   Import-name collisions become `SwissArmy${Name}`, then `SwissArmy${Name}2`, …
@@ -129,5 +145,4 @@ only place that touches Figma types.
 
 - [Layout Composer decisions](layout-composer-decisions.md) — the supported-node matrix (the canonical reference for what's generated vs. placeholdered)
 - [Layout Composer archived roadmap](archive/layout-composer-roadmap.md)
-- [Generate and inspect a frame](inspect-frame.md) — user guide
 - [Section guide index](sections-index.md) · [Development guide](development.md)

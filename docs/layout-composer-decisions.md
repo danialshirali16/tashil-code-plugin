@@ -20,6 +20,9 @@ any of those.
 | Standalone `TEXT` node | ✅ Emits escaped JSX text | Outside component instances only |
 | `GROUP` | ✅ Transparent container, no layout meaning | Does not change the layout contract |
 | Auto-layout wrapping (`layoutWrap: WRAP`) | ✅ `flex-wrap: wrap` | Counter-axis spacing applies |
+| Auto-layout `SPACE_EVENLY` / `SPACE_AROUND` | ✅ `justify-content: space-evenly` / `space-around` | Other main-axis values map as before |
+| Text paragraph wrap `BALANCE` / `PRETTY` | ✅ Emits `text-wrap` when Figma CSS omits it | `AUTO` emits nothing; an existing Figma CSS `text-wrap` wins |
+| Variable-font `font-variation-settings` | ✅ Passed through from Figma CSS | Not filtered or rewritten |
 | `layoutMode: NONE` | ✅ Reconstructed as a freeform positioned container | Children retain Figma-local coordinates; no unsupported-layout warning |
 | Grid auto layout | ⚠️ Detected → placeholder | Diagnostic `grid-layout` |
 | Absolute-positioned child (`layoutPositioning: ABSOLUTE`) | ✅ Reconstructed from Figma-local coordinates | No diagnostic when coordinates and CSS are preserved |
@@ -29,7 +32,8 @@ any of those.
 | Multicolor SVG asset | ✅ Emits an image with its exported paints intact | Ineffective external `fill`/`stroke` CSS is omitted |
 | `VECTOR`, `STAR`, `POLYGON`, `BOOLEAN_OPERATION`, `RECTANGLE` | ✅ Exports a safe SVG image asset | Failed exports produce `unsupported-paint` |
 | `VIDEO`, `EMBED` | ⚠️ Detected → placeholder | Diagnostic `unsupported-node` |
-| Masks, blend modes, complex effects, rotations, transforms | ⚠️ Detected → placeholder | Reported, not approximated |
+| Masks, blend modes, complex effects | ⚠️ Best-effort via Figma CSS | Not reconstructed from node properties; no dedicated placeholder diagnostic |
+| Rotation, non-identity transform, 3D transform / scene | ⚠️ Detected → `unsupported-transform` diagnostic | Node is still generated flat; transform geometry is never reproduced or silently dropped |
 | Multiple selected roots | ⚠️ Detected → invalid selection | Diagnostic per root |
 | Hidden layer | Excluded from traversal | Informational diagnostic only when omission is materially useful |
 
@@ -120,7 +124,7 @@ Layout document IR  (serializable)
     ↓
 styled-components TSX emitter + diagnostics
     ↓
-Dev Mode adapter / Inspect Code adapter  (strings only)
+Dev Mode adapter  (strings only)
 ```
 
 ### Required invariants
@@ -128,7 +132,7 @@ Dev Mode adapter / Inspect Code adapter  (strings only)
 - Connected component output stays backwards compatible (see Section B).
 - A connected instance is emitted as one React component; its internal Figma
   children are never visited. Same for unconnected instances.
-- Dev Mode and Inspect Code consume the same `GeneratedLayout` result.
+- Dev Mode consumes the `GeneratedLayout` result directly.
 - Generation is read-only and never mutates the canvas or plugin data.
 - Output ordering, import ordering, class names, and diagnostics are
   deterministic.
@@ -137,6 +141,10 @@ Dev Mode adapter / Inspect Code adapter  (strings only)
 - Generated TSX and CSS are always syntactically valid.
 
 ## D. Dev-Mode-parity pivot (2026-07-24)
+
+> **Update 2026-12-13:** the Design-mode code-preview surface and the Dev Mode
+> Layout/Style CSS blocks described in this ADR were removed. The current Dev
+> Mode contract is React-only; this ADR is retained as historical context.
 
 **Decision:** retire the tree codegen product path (TSX + CSS Modules for a
 selected frame tree, Phases 0–5 of the original roadmap) and replace it with
@@ -153,9 +161,9 @@ sections plus **Connected component** information. See the rewritten
 - Tree-shaped generation carried the project's largest hardening surface
   (naming collisions, import aliasing, placeholder contracts, depth/node
   limits, fuzzing). Single-node inspection is O(1) and removes it.
-- The plugin's differentiators are: Inspect Code brings Dev-Mode-like CSS to
-  Design-mode seats; CSS and the Tashil snippet appear in one combined view;
-  variable-backed values surface as `var(--token, fallback)`.
+- The plugin's differentiators are Dev Mode React generation from real design
+  layers, production component usages for connected instances, and
+  variable-backed values surfaced as `var(--token, fallback)`.
 
 ### CSS source of truth
 
@@ -168,7 +176,12 @@ Figma's CSS serializer.
 Desk verification (2026-07-24, `@figma/plugin-typings` 1.130.0):
 `getCSSAsync()` is declared on `SceneNodeMixin` — every scene node — as a
 stable API (no `enableProposedApi`), and the manifest's `editorType` already
-includes both `figma` and `dev`. Remaining in-Figma spike items: confirm
+includes both `figma` and `dev`. Re-checked 2026-12-12 against
+`@figma/plugin-typings` 1.143.0: `getCSSAsync()` is still declared on
+`SceneNodeMixin`, and the new 3D mixin members (`scene3d`, `transform3d`) are
+required on frame/instance/group/slide nodes — the layout extractor reads
+them as optional structural fields and only emits `unsupported-transform`
+diagnostics, never 3D CSS. Remaining in-Figma spike items: confirm
 Design-mode output matches Dev Mode per node type, and confirm
 variable-backed values emit `var(--name, fallback)` in this file setup.
 
@@ -191,8 +204,8 @@ instance internals are never traversed or emitted.
 
 **Decision:** restore the selected-tree React/TSX and CSS Modules path as an
 additive capability. A frame, group, section, or text selection now produces a
-complete React module in Dev Mode and Inspect Code. Dev Mode keeps the
-selected-layer Layout/Style inspection blocks introduced by ADR D.
+complete React module in Dev Mode. The selected-layer Layout/Style inspection
+blocks introduced by ADR D were removed on 2026-12-13.
 
 The restored path reuses the current semantic/legacy component resolver, so a
 connected instance becomes its real production usage and remains an atomic
@@ -241,7 +254,7 @@ order.
 Generated modules are validated with a real TypeScript program, and every
 styled template is parsed with PostCSS. The fixture suite has deterministic
 snapshots, adversarial name/text/token/CSS coverage, and an adapter test that
-requires Dev Mode and Inspect Code to return byte-identical TSX.
+validates the Dev Mode TSX output.
 
 ## Phase 0 artifacts
 

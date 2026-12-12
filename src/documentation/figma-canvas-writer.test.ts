@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   alignTierTopRight,
   applyTokenDocFullWidthLayout,
+  createSolidPaintForHex,
   formatComponentDocFrameName,
   formatTokenDocFrameName,
+  formatValueItemDisplayText,
   getTokenDocFrameWidth,
   resolveValueItemVariantType,
   setTokenSectionTitleVisibility,
@@ -20,6 +22,26 @@ describe('resolveValueItemVariantType', () => {
     expect(resolveValueItemVariantType({ rawValue: 16, resolvedType: 'FLOAT' })).toBe('Number');
     expect(resolveValueItemVariantType({ rawValue: true, resolvedType: 'BOOLEAN' })).toBe('Boolean');
     expect(resolveValueItemVariantType({ rawValue: '8px', resolvedType: 'STRING' })).toBe('String');
+  });
+
+  it('uses the String fallback for easing and timing values', () => {
+    expect(
+      resolveValueItemVariantType({ rawValue: 'cubic-bezier(0.4, 0, 0.2, 1)', resolvedType: 'EASING' }),
+    ).toBe('String');
+    expect(
+      resolveValueItemVariantType({ rawValue: 0.3, resolvedType: 'TIMING', unit: 's' }),
+    ).toBe('String');
+  });
+
+  it('formats timing display text and composed swatch alpha', () => {
+    expect(formatValueItemDisplayText({ rawValue: 0.3, resolvedType: 'TIMING', unit: 's' }))
+      .toBe('300ms');
+    expect(formatValueItemDisplayText({ rawValue: 'ease-in', resolvedType: 'EASING' }))
+      .toBe('ease-in');
+
+    const paint = createSolidPaintForHex('#ff000080');
+    expect(paint.color).toEqual({ r: 1, g: 0, b: 0 });
+    expect(paint.opacity).toBeCloseTo(128 / 255, 5);
   });
 });
 

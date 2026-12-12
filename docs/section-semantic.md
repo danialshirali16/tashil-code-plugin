@@ -18,8 +18,8 @@ Authoring (src/semantic-editor-view.tsx)
    ▼
 Persisted as ConnectionMetadata.semanticRecipe   (schema-v4, schemaVersion 1)
    │
-   ├──► Dev Mode + Inspect   createConnectedOutput   (src/main.ts:347)
-   └──► Layout Composer      createConnectedUsage    (src/layout/figma-component-resolver.ts:183)
+   ├──► Dev Mode             createConnectedOutput   (src/main/codegen-adapter.ts)
+   └──► Layout generation    createConnectedUsage    (src/layout/figma-component-resolver.ts)
                 │
                 ▼
         resolveSemanticUsage(componentName, importPath, recipe, design)   (resolver.ts)
@@ -28,8 +28,8 @@ Persisted as ConnectionMetadata.semanticRecipe   (schema-v4, schemaVersion 1)
         ComponentUsage  →  JSX  (formatted in usage-ir.ts)
 ```
 
-The single resolution entry point — `resolveSemanticUsage` — feeds all three
-generation surfaces. **Parity across them is a test invariant.**
+The single resolution entry point — `resolveSemanticUsage` — feeds Dev Mode
+codegen and the layout pipeline. **Keep the two paths aligned.**
 
 ## Module map
 
@@ -60,9 +60,9 @@ generation surfaces. **Parity across them is a test invariant.**
    `ConnectionMetadata`, carrying its own independent
    `SEMANTIC_RECIPE_SCHEMA_VERSION` (1). `CURRENT_SCHEMA_VERSION` stays **4**.
    See [decision A](semantic-connect-decisions.md#a-persistence-an-optional-recipe-on-schema-v4-not-a-schema-v5-bump).
-3. **One generation pipeline, three surfaces.** Dev Mode, Inspect, and Layout
-   Composer all resolve through `resolveSemanticUsage`. If you change
-   resolution, parity tests will fail unless all three follow.
+3. **One generation pipeline.** Dev Mode and the layout pipeline both resolve
+   through `resolveSemanticUsage`. If you change resolution, keep both paths
+   aligned.
 4. **Recipes do not compile back to legacy `propMappings`** beyond a simple
    lowerable subset (direct `component-property` + `enum` transform + single
    segment path). The two paths are independent. Legacy connections are

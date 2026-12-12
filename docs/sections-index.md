@@ -1,10 +1,10 @@
 # Section Guide for Engineers and Agents
 
 Status: Active
-Last updated: 2026-09-21
+Last updated: 2026-12-13
 
 Tashil Code is a single Figma Dev Mode plugin (`@create-figma-plugin/build`,
-TypeScript + Preact). The source under `src/` splits into **five bounded
+TypeScript + Preact). The source under `src/` splits into **six bounded
 sections**. Each section has its own developer guide below; read the one for the
 area you are changing before you edit it. The guides are scoped so two people
 (or two agents) working in different sections read different files and will not
@@ -15,12 +15,11 @@ every section. If you are unsure which Figma surface (Design mode vs Dev Mode)
 your change affects, read [Figma Editor Modes](section-editor-modes.md) first —
 the `figma.mode` gate in `src/main.ts` decides which code path runs.
 
-## The seven sections
+## The six sections
 
 | Section | Responsibility | Entry points | Read first | One rule you will break |
 | --- | --- | --- | --- | --- |
 | **Core connect / codegen** | The connect-component pipeline: modular plugin backend (`src/main/`), tabbed UI views (`src/views/`), source parsing, visual mapping authoring, legacy codegen, drift detection, shared types. | `src/main.ts`, `src/main/*.ts`, `src/ui.tsx`, `src/views/*.tsx`, `src/codegen.ts`, `src/types.ts` | [section-core-connect.md](section-core-connect.md) | `CURRENT_SCHEMA_VERSION` lives in `src/types.ts`, but the migration `switch` and the "supports versions…" message live in `src/codegen.ts`. Bump all three together. |
-| **Inspect** (`src/inspect/`) | Dev-Mode-parity selected-layer CSS inspection: partition `getCSSAsync()` into Layout/Style buckets and enumerate connected components. | `src/inspect/inspect-frame.ts` | [section-inspect.md](section-inspect.md) | This consumes CSS Figma **already emitted**. Do not confuse it with Sync Tokens, which **authors** CSS from variables. Different code paths. |
 | **Layout** (`src/layout/`) | Full-tree styled-components React codegen: traverse a selected frame/group/section/text, emit one `.tsx` module with connected components as atomic usages. | `src/layout/react-layout.ts`, `src/layout/figma-layout-extractor.ts` | [section-layout.md](section-layout.md) | Connected instances are **never** expanded into internals. The one exception is an *unconnected* instance with visible children — expanded with a diagnostic. |
 | **Semantic** (`src/semantic/`) | Recipe-based connect for components whose Figma structure does not match source: schema, resolver, authoring, reconcile, source contract, figma extraction. | `src/semantic/resolver.ts`, `src/semantic/types.ts` | [section-semantic.md](section-semantic.md) | Every module here is pure and Figma-free **except** `figma-adapter.ts`. Don't import `@figma/plugin-typings` anywhere else in this folder. |
 | **Sync Tokens** (`src/sync-tokens/`) | Serialize Figma Variable collections to CSS, JSON, Tailwind, Markdown, and Nested TypeScript: pure core; `src/main/token-adapter.ts` is the Figma adapter. | `src/sync-tokens/serialize.ts`, `src/main/token-adapter.ts` | [section-sync-tokens.md](section-sync-tokens.md) | The Figma Variables API is touched **only** in `src/main/token-adapter.ts`. The pure core in `src/sync-tokens/` must stay free of `@figma/plugin-typings` so the test project compiles it. |
@@ -45,9 +44,10 @@ field and rebuild. CI runs `git diff --exit-code` after building, so a rebuilt
 `npm run typecheck` runs four configs: `tsconfig.json` (main thread, has
 `@figma/plugin-typings`), `tsconfig.ui.json` (UI/views), `tsconfig.tests.json`
 (unit tests, **no** Figma typings), `tsconfig.plugin-tests.json`. The pure
-feature cores (`src/sync-tokens/`, `src/semantic/` except `figma-adapter.ts`,
-`src/layout/` IR, `src/inspect/`) compile under the test project, which has no
-Figma typings — that is exactly why they must stay pure.
+feature cores (`src/color-profile.ts`, `src/sync-tokens/`, `src/semantic/`
+except `figma-adapter.ts`, `src/layout/` IR) compile under the test project,
+which has no Figma typings —
+that is exactly why they must stay pure.
 
 - New backend file → add to `tsconfig.json` `include`.
 - New UI/view file → `tsconfig.ui.json`.
@@ -69,18 +69,19 @@ in `src/main/` (and `src/semantic/figma-adapter.ts` for the semantic tree,
 `src/layout/figma-layout-extractor.ts` + `figma-component-resolver.ts` for the
 layout tree). Do not import `@figma/plugin-typings` types into the pure cores.
 
-### 5. One generation pipeline, three surfaces
+### 5. One generation pipeline, Dev Mode only
 
-Dev Mode, Inspect Code, and Layout Composer all resolve a connection through
-the same code path (`createConnectedOutput` in `src/main/codegen-adapter.ts`,
-`createConnectedUsage` in `src/layout/figma-component-resolver.ts`). Output
-parity across the three surfaces is a **test invariant**, not a convention. If
-you change resolution in one place, the others must follow.
+Dev Mode is the only code-generation surface. Its connected-component,
+multi-selection, and frame/layout blocks share the same resolution path
+(`createConnectedOutput` in `src/main/codegen-adapter.ts`,
+`createConnectedUsage` in `src/layout/figma-component-resolver.ts`). Do not fork
+resolution between the codegen entry points or between Dev Mode and the layout
+pipeline.
 
 ### 6. Connected instances are atomic
 
-No traversal — inspect or layout — ever visits the internal layers of a
-**connected** instance. The instance becomes one production component usage and
+No layout traversal ever visits the internal layers of a **connected**
+instance. The instance becomes one production component usage and
 the walk stops at that boundary. The only exception is an *unconnected*
 instance with visible children in the layout composer, which is expanded into a
 container **with** a diagnostic.
@@ -110,29 +111,28 @@ public behavior, boundary, or invariants, update its `section-*.md`.
                          │  connection-health.ts                       │
                          └───────────────┬─────────────────────────────┘
                                          │  ConnectionMetadata (schema v5)
-              ┌──────────────────────────┼──────────────────────────┬──────────────────────────┬──────────────────────────┐
-              ▼                          ▼                          ▼                          ▼                          ▼
-   ┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────────┐   ┌───────────────────────────┐   ┌─────────────────────────────┐
-   │ Inspect (src/inspect)│   │ Layout (src/layout)  │   │Semantic(src/semantic)│   │Documentation(src/documen.)│   │Design Health(src/des.-hlth) │
-   │ selected-layer CSS   │   │ full-tree codegen    │   │ recipe-based connect │   │ canvas specifications &   │   │ canvas/frame-level auditing,│
-   │ getCSSAsync() →      │   │ frame/group/section  │   │ schema·resolver·     │   │ in-place token & component│   │ token linting, auto-binding,│
-   │ Layout/Style buckets │   │ → one .tsx module    │   │ authoring·reconcile  │   │ reconciliation            │   │ deprecation detection      │
-   └─────────────────────┘   └──────────┬──────────┘   └──────────┬──────────┘   └─────────────┬─────────────┘   └──────────────┬──────────────┘
-                                        │                         │                            │                                │
-                                        └────────────┬────────────┘                            │                                │
-                                                     ▼                                         │                                │
-                                  ┌──────────────────────────────┐                             │                                │
-                                  │ Sync Tokens (src/sync-tokens) │◄────────────────────────────┘                                │
-                                  │ Figma Variables → CSS/JSON     │  reads shared collection data                              │
-                                  │ (pure core; main.ts adapts)    │◄───────────────────────────────────────────────────────────┘
-                                  └──────────────────────────────┘
+              ┌──────────────────────────┼──────────────────────────┬──────────────────────────┐
+              ▼                          ▼                          ▼                          ▼
+   ┌─────────────────────┐   ┌─────────────────────┐   ┌─────────────────────┐   ┌───────────────────────────┐
+   │ Layout (src/layout) │   │Semantic(src/semantic)│   │Documentation(doc.)  │   │Design Health(des.-hlth)   │
+   │ full-tree codegen   │   │ recipe-based connect │   │ canvas specifications│   │ canvas/frame-level audits, │
+   │ frame/group/section │   │ schema·resolver·     │   │ and in-place token & │   │ token linting, auto-binding│
+   │ → one .tsx module   │   │ authoring·reconcile  │   │ component reconciles │   │ deprecation detection     │
+   └──────────┬──────────┘   └──────────┬──────────┘   └────────────┬────────┘   └────────────┬──────────────┘
+              │                         │                            │                             │
+              └────────────┬────────────┘                            │                             │
+                           ▼                                         │                             │
+                ┌──────────────────────────────┐                     │                             │
+                │ Sync Tokens (src/sync-tokens)│◄────────────────────┘                             │
+                │ Figma Variables → CSS/JSON   │  reads shared collection data                    │
+                │ (pure core; main.ts adapts)  │◄──────────────────────────────────────────────────┘
+                └──────────────────────────────┘
 ```
 
 - **Core** owns connection persistence, the UI, source parsing, visual mapping,
   legacy codegen, and the shared message types every other section uses.
-- **Inspect**, **Layout**, and **Semantic** are the three generation surfaces;
-  they share the connection model and (for Semantic) feed back into Layout via
-  `resolveSemanticUsage`.
+- **Layout** and **Semantic** generate Dev Mode React output; Semantic feeds
+  back into Layout via `resolveSemanticUsage`.
 - **Sync Tokens** reads the Figma Variables API and serializes tokens into CSS,
   JSON, Tailwind, Markdown, and Nested TypeScript formats.
 - **Documentation** turns Figma Variable Collections and connected components into
@@ -148,6 +148,9 @@ public behavior, boundary, or invariants, update its `section-*.md`.
 - [Design Health — How It Works](section-design-health.md) — frame/canvas auditing, token linting, auto-binding, library updates, and deprecation tracking.
 - [Development guide](development.md) — setup, build, project structure, test commands.
 - [Project brief](project-brief.md) — product scope and the runtime flow.
+- [Figma update audit — October–December 2026](figma-update-audit-2026-12.md) — what Figma
+  shipped after the last project update, what matters to Tashil Code, and the recorded
+  adoption decisions.
 - Per-feature depth docs (cited from each section guide):
   - [Token Documentation — How It Works (Architecture & Reconciliation)](token-documentation-architecture.md) · [user guide](token-documentation.md)
   - [Sync Tokens — How It Works](sync-tokens-architecture.md)
@@ -155,7 +158,6 @@ public behavior, boundary, or invariants, update its `section-*.md`.
     [archived roadmap](archive/layout-composer-roadmap.md)
   - [Semantic Connect decisions](semantic-connect-decisions.md) ·
     [archived roadmap](archive/semantic-connect-roadmap.md) · [user guide](semantic-connect.md)
-  - [Generate and inspect a frame](inspect-frame.md)
   - [Connect a component](connect-component.md) ·
     [Visual prop mappings](prop-mapping.md) ·
     [Maintain a connection](maintain-connections.md)

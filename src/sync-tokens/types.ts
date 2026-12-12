@@ -49,7 +49,13 @@ export type OutputFormat =
   | 'typescript-nested';
 
 /** Figma variable resolved type, mirrored here to stay runtime-free. */
-export type VariableResolvedType = 'BOOLEAN' | 'COLOR' | 'FLOAT' | 'STRING';
+export type VariableResolvedType =
+  | 'BOOLEAN'
+  | 'COLOR'
+  | 'FLOAT'
+  | 'STRING'
+  | 'EASING'
+  | 'TIMING';
 
 /**
  * Figma variable scopes that hold a CSS length (px). Only these are eligible
@@ -97,12 +103,72 @@ export type ExportOptions = {
 /** A resolved color value (Figma RGB/RGBA use 0–1 floats). */
 export type ColorValue = { r: number; g: number; b: number; a?: number };
 
+/** Structural mirror of Figma's MotionEasing (no plugin typings). */
+export type EasingValue = {
+  readonly type:
+    | 'EASE_IN'
+    | 'EASE_OUT'
+    | 'EASE_IN_AND_OUT'
+    | 'LINEAR'
+    | 'EASE_IN_BACK'
+    | 'EASE_OUT_BACK'
+    | 'EASE_IN_AND_OUT_BACK'
+    | 'CUSTOM_CUBIC_BEZIER'
+    | 'GENTLE'
+    | 'QUICK'
+    | 'BOUNCY'
+    | 'SLOW'
+    | 'CUSTOM_SPRING'
+    | 'HOLD';
+  readonly easingFunctionCubicBezier?: {
+    readonly x1: number;
+    readonly y1: number;
+    readonly x2: number;
+    readonly y2: number;
+  };
+  readonly easingFunctionSpring?: { readonly bounce: number };
+};
+
+/** The valid Figma easing kinds, shared by adapters and pure models. */
+export const EASING_TYPES = new Set<EasingValue['type']>([
+  'EASE_IN',
+  'EASE_OUT',
+  'EASE_IN_AND_OUT',
+  'LINEAR',
+  'EASE_IN_BACK',
+  'EASE_OUT_BACK',
+  'EASE_IN_AND_OUT_BACK',
+  'CUSTOM_CUBIC_BEZIER',
+  'GENTLE',
+  'QUICK',
+  'BOUNCY',
+  'SLOW',
+  'CUSTOM_SPRING',
+  'HOLD',
+]);
+
+/**
+ * A composed color variable: a color plus a separately authored opacity.
+ * `color`/`opacity` are resolved to concrete values for export; the optional
+ * alias metadata preserves the relationship for structured formats.
+ */
+export type ComposedColorValue = {
+  color: ColorValue;
+  /** Effective opacity, 0–1. */
+  opacity: number;
+  colorAlias?: AliasValue;
+  opacityAlias?: AliasValue;
+};
+
 /** A concrete value reached after following any variable aliases. */
 export type ResolvedTokenValue =
   | { kind: 'color'; value: ColorValue }
   | { kind: 'number'; value: number }
   | { kind: 'string'; value: string }
-  | { kind: 'boolean'; value: boolean };
+  | { kind: 'boolean'; value: boolean }
+  | { kind: 'easing'; value: EasingValue }
+  | { kind: 'timing'; value: number }
+  | { kind: 'composed-color'; value: ComposedColorValue };
 
 /** Reference to another token, with its concrete value when resolution succeeds. */
 export type AliasValue = {

@@ -5,8 +5,14 @@
  * sections, resolves mode values and aliases, and computes deterministic hashes.
  */
 
-import { formatColor } from '../sync-tokens/serialize';
-import type { ColorValue } from '../sync-tokens/types';
+import { formatColor, formatEasing } from '../sync-tokens/serialize';
+import { EASING_TYPES } from '../sync-tokens/types';
+import type {
+  ColorValue,
+  ComposedColorValue,
+  EasingValue,
+  VariableResolvedType,
+} from '../sync-tokens/types';
 import type {
   TokenDocDocument,
   TokenDocItem,
@@ -20,7 +26,8 @@ export type RawVariableValue = {
   aliasTargetName?: string;
   isColor?: boolean;
   isFloat?: boolean;
-  value: ColorValue | number | string | boolean;
+  resolvedType?: VariableResolvedType;
+  value: ColorValue | ComposedColorValue | EasingValue | number | string | boolean;
 };
 
 export type RawCollectionData = {
@@ -334,6 +341,50 @@ function formatDocValue(
   modeId: string,
   modeName: string,
 ): TokenDocValue {
+  const alias = raw.aliasTargetName ? { aliasTargetName: raw.aliasTargetName } : {};
+
+  if (isComposedColorValue(raw.value)) {
+    const effective = {
+      ...raw.value.color,
+      a: (raw.value.color.a ?? 1) * raw.value.opacity,
+    };
+    const hex = formatColor(effective, 'hex');
+    return {
+      composedOpacity: raw.value.opacity,
+      ...(raw.value.opacityAlias === undefined
+        ? {}
+        : { composedOpacityAlias: raw.value.opacityAlias.targetName }),
+      hexColor: hex,
+      modeId,
+      modeName,
+      rawValue: hex,
+      resolvedType: 'COLOR',
+      ...alias,
+    };
+  }
+
+  if (raw.resolvedType === 'EASING' && isEasingValue(raw.value)) {
+    return {
+      easing: raw.value,
+      modeId,
+      modeName,
+      rawValue: formatEasing(raw.value),
+      resolvedType: 'EASING',
+      ...alias,
+    };
+  }
+
+  if (raw.resolvedType === 'TIMING' && typeof raw.value === 'number') {
+    return {
+      modeId,
+      modeName,
+      rawValue: raw.value,
+      resolvedType: 'TIMING',
+      unit: 's',
+      ...alias,
+    };
+  }
+
   if (typeof raw.value === 'object' && raw.value !== null && 'r' in raw.value) {
     const hex = formatColor(raw.value as ColorValue, 'hex');
     return {
@@ -342,7 +393,7 @@ function formatDocValue(
       modeName,
       rawValue: hex,
       resolvedType: 'COLOR',
-      ...(raw.aliasTargetName ? { aliasTargetName: raw.aliasTargetName } : {}),
+      ...alias,
     };
   }
 
@@ -352,8 +403,8 @@ function formatDocValue(
       modeName,
       rawValue: raw.value,
       resolvedType: 'FLOAT',
-      unit: raw.isFloat ? 'px' : undefined,
-      ...(raw.aliasTargetName ? { aliasTargetName: raw.aliasTargetName } : {}),
+      unit: raw.isFloat || raw.resolvedType === 'FLOAT' ? 'px' : undefined,
+      ...alias,
     };
   }
 
@@ -363,17 +414,46 @@ function formatDocValue(
       modeName,
       rawValue: raw.value,
       resolvedType: 'BOOLEAN',
-      ...(raw.aliasTargetName ? { aliasTargetName: raw.aliasTargetName } : {}),
+      ...alias,
     };
   }
 
+  const fallback = raw.aliasTargetName
+    ?? (typeof raw.value === 'object' && raw.value !== null
+      ? JSON.stringify(raw.value)
+      : String(raw.value));
   return {
     modeId,
     modeName,
-    rawValue: String(raw.value),
+    rawValue: fallback,
     resolvedType: 'STRING',
-    ...(raw.aliasTargetName ? { aliasTargetName: raw.aliasTargetName } : {}),
+    ...alias,
   };
+}
+
+function isComposedColorValue(value: unknown): value is ComposedColorValue {
+  return typeof value === 'object'
+    && value !== null
+    && 'color' in value
+    && 'opacity' in value
+    && isColorValue(value.color)
+    && typeof value.opacity === 'number';
+}
+
+function isColorValue(value: unknown): value is ColorValue {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { r, g, b } = value as { r?: unknown; g?: unknown; b?: unknown };
+  return typeof r === 'number' && typeof g === 'number' && typeof b === 'number';
+}
+
+function isEasingValue(value: unknown): value is EasingValue {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const type = (value as { type?: unknown }).type;
+  return typeof type === 'string' && EASING_TYPES.has(type as EasingValue['type']);
 }
 
 function inferCollectionGradient(name: string): { from: string; to: string; via?: string } {
@@ -406,7 +486,13 @@ export function computeCollectionHash(
   for (const token of collection.tokens) {
     parts.push(`token:${token.id}:${token.name}`);
     for (const [modeId, val] of Object.entries(token.valuesByMode)) {
-      parts.push(`v:${modeId}:${val.aliasTargetName ?? ''}:${JSON.stringify(val.value)}`);
+      // Preserve the legacy hash for the original four resolved types; the
+      // type discriminator is required only for the new kinds so a FLOAT that
+      // becomes a TIMING value cannot hash as unchanged.
+      const resolvedType = val.resolvedType === 'EASING' || val.resolvedType === 'TIMING'
+        ? `:${val.resolvedType}`
+        : '';
+      parts.push(`v:${modeId}:${val.aliasTargetName ?? ''}:${resolvedType}${JSON.stringify(val.value)}`);
     }
   }
   return hashString(parts.join('|'));

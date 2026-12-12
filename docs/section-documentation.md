@@ -1,7 +1,7 @@
 # Section Guide — Documentation (`src/documentation/`)
 
 Status: Active
-Last updated: 2026-08-30
+Last updated: 2026-12-12
 
 The **Documentation** section provides automated documentation generation and
 in-place reconciliation for design system foundations (Figma Variable Collections
@@ -75,8 +75,8 @@ generation, export, drift, or reconciliation logic in the UI.
 
 | File | Purpose | Pure or Figma-aware |
 | --- | --- | --- |
-| [`src/documentation/types.ts`](file:///Users/danial/Downloads/TashilStoryBook/src/documentation/types.ts) | Domain models, metadata schema (`tashil_doc_meta`), doc IR, and drift reports. | **Pure** |
-| [`src/documentation/token-doc-model.ts`](file:///Users/danial/Downloads/TashilStoryBook/src/documentation/token-doc-model.ts) | Groups variables into folder-matching sections, provides a name-only group summary for lazy previews, dynamically derives headlines and context-aware descriptions, resolves mode values/aliases, and computes deterministic content hashes. | **Pure** |
+| [`src/documentation/types.ts`](file:///Users/danial/Downloads/TashilStoryBook/src/documentation/types.ts) | Domain models, metadata schema (`tashil_doc_meta`), doc IR (`TokenDocValue` with `EASING`/`TIMING` resolved types and composed-color fields), and drift reports. | **Pure** |
+| [`src/documentation/token-doc-model.ts`](file:///Users/danial/Downloads/TashilStoryBook/src/documentation/token-doc-model.ts) | Groups variables into folder-matching sections, provides a name-only group summary for lazy previews, dynamically derives headlines and context-aware descriptions, resolves mode values/aliases, formats color (including composed effective alpha), easing, and timing values, and computes deterministic content hashes. | **Pure** |
 | [`src/documentation/generation-cancellation.ts`](file:///Users/danial/Downloads/TashilStoryBook/src/documentation/generation-cancellation.ts) | Shared cooperative cancellation guard used by the main message layer, canvas writers, and in-place updaters. | **Pure** |
 | [`src/documentation/doc-diff.ts`](file:///Users/danial/Downloads/TashilStoryBook/src/documentation/doc-diff.ts) | Diffs current documents against previous snapshots/metadata to report exact drift (added, modified, removed tokens and modes). | **Pure** |
 | [`src/documentation/component-doc-model.ts`](file:///Users/danial/Downloads/TashilStoryBook/src/documentation/component-doc-model.ts) | Combines props contracts, Figma properties, and variant combinations into component doc models, and counts combinations without expanding the Cartesian matrix for previews. | **Pure** |
@@ -99,7 +99,7 @@ The documentation builder binds to master components or component sets from the 
 | `Variant Matrix Grid` | `1958:91236` | Multi-tier 2D Variant matrix showcase with layered column headers (`xTiers`), layered row headers (`yTiers`), right-facing & downward dimension bracket indicators, and dashed instance bounding boxes (`#8a38f5`) with transparent purple `None` placeholders for unsupported permutations |
 | `.[Table] Header` | `1929:52306` | Column header bar across Token and Value columns |
 | `.[Table] Token Item` | `1929:52305` | Row cell representing token name and indicator |
-| `.[Table] Value Item` | `1929:52304` | Component set with variants (`Type=Color`, `Type=Number`, `Type=Boolean`, `Type=String`, `Type=Texts`, `Type=Effects`). For `Color`, the `Color Icon` layer fill is bound to the Figma Variable |
+| `.[Table] Value Item` | `1929:52304` | Component set with variants (`Type=Color`, `Type=Number`, `Type=Boolean`, `Type=String`, `Type=Texts`, `Type=Effects`). For `Color`, the `Color Icon` layer fill is bound to the Figma Variable. EASING and TIMING values use the `Type=String` fallback (the set has no motion variants); a TIMING item displays the formatted duration (e.g. `300ms`). Composed colors render as `Type=Color` with the effective alpha applied to the swatch fill |
 | `Table` | `1929:52307` | Horizontal auto-layout container grouping one Token Column and multiple Value Columns |
 
 When master components are unavailable (e.g. running in an isolated test document), procedural fallback builders reconstruct identical auto-layout frames with exact typography, fills, and padding.
@@ -175,3 +175,11 @@ The component documentation generator renders a layered 2D variant matrix matchi
     - Name token-document roots exactly after `collectionName`, with no numeric prefix. Name component-document roots `<ComponentName> Guideline`. Apply the same convention during in-place updates so legacy names are repaired without replacing their frames.
 23. **Style Documentation Uses Local Async Style APIs**:
     - Load Typography with `getLocalTextStylesAsync()` and Effects with `getLocalEffectStylesAsync()`. Resolve bound Figma variable tokens (`boundVariables` on font family, weight, size, line height, letter spacing, and effect properties) to their connected token names. Format effect styles as standard CSS declarations (`box-shadow: ...;`, `filter: blur(...)`, `backdrop-filter: blur(...)`). Generate one source document per style kind, preserve slash-delimited names as section paths, label table rows as `STYLE`, and keep cancellation, metadata, selection drift, and in-place update behavior aligned with token documents.
+24. **TokenDocValue Carries Motion and Composed Values**:
+    - `TokenDocValue.resolvedType` includes `EASING` and `TIMING` alongside `COLOR`/`FLOAT`/`STRING`/`BOOLEAN`. EASING values keep the structured `easing` payload and expose a CSS-ready `rawValue` (`cubic-bezier(…)`, named easing keywords, a sampled `linear(…)` for springs, `steps(1, end)` for holds). TIMING stays in seconds (`rawValue` numeric with `unit: 's'`); the canvas Value Item renders it through `formatDuration` (`300ms` below one second, otherwise `1.5s`), while Markdown emits `<seconds>s`. A composed `COLOR` variable flattens to an effective-RGBA `hexColor` (`#RRGGBBAA` when translucent) plus `composedOpacity`/`composedOpacityAlias`; documentation output must never show these shapes as `[object Object]`.
+25. **Value Item Variant Fallbacks**:
+    - The `.[Table] Value Item` component set has no Easing/Duration variants, so EASING and TIMING map to `Type=String`; the check deliberately runs before the numeric branch so a TIMING number is never mistaken for a Number token. Composed colors map to `Type=Color` through their `hexColor`, and the generated solid paint carries the effective alpha as its `opacity` (the swatch accepts 8-digit `#RRGGBBAA` hex and reads only the color channels for the fill).
+26. **Documentation Colors Are sRGB**:
+    - Token values are normalized to sRGB when loaded (`loadRawCollectionData` → `toColorValue`, applied to plain colors and to every slot of a composed color). Effect colors are normalized in `formatEffectColor`: an authored `sourceColor` wins when Figma provides one, otherwise the document-profile projection is converted to sRGB, and alpha always comes from the effect's RGBA. Canvas swatches, Markdown, and exported specifications therefore describe sRGB values even in a Display-P3 document.
+27. **Typography Specs Include Variation Axes**:
+    - When a text style's font name carries `variationSettings`, append them to the font-style part of the specification as a parenthesized `(axis value, …)` suffix (e.g. `Inter Medium (wght 600) · 16px · …`). Bound font family/style variables keep their token names, with the axis list appended to the style token.

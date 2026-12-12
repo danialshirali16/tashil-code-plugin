@@ -34,7 +34,7 @@ npm run harness
 ```
 
 Then open `http://127.0.0.1:5178/dev/harness/index.html`. The harness includes a
-connected Button, generated Inspect Code output, token collections, and output
+connected Button, token collections, and output
 settings, plus the searchable Docs library and its lazy source-preview fixtures.
 It is the source used for the README demo capture.
 
@@ -70,7 +70,7 @@ jsdom; plugin-side tests cover Figma API behavior with local test doubles.
 | Path | Responsibility |
 | --- | --- |
 | `src/main.ts` | Plugin entry point, Figma selection handling, shared plugin-data persistence, and Dev Mode codegen registration. |
-| `src/ui.tsx` | Connect Component, Inspect Code, Sync Tokens, Docs, Settings, and help views. |
+| `src/ui.tsx` | Connect Component, Sync Tokens, Docs, Design Health, Settings, and help views. |
 | `src/ui-controller.ts` | Source upload, mapping edits, save/clear operations, reconciliation, documentation previews, and UI messaging. |
 | `src/ui-state.ts` | Form state, validation, and pending mutation state. |
 | `src/source-schema.ts` | Local parsing of TypeScript props and simple implementation defaults. |
@@ -78,11 +78,11 @@ jsdom; plugin-side tests cover Figma API behavior with local test doubles.
 | `src/mapping-document.ts` | Compilation of editor state into runtime `propMappings` JSON. |
 | `src/connection-health.ts` | Source and Figma drift analysis. |
 | `src/ci-manifest.ts` / `scripts/review-connections.mjs` | Pure manifest drift review and its read-only Node CLI. |
-| `src/code-connect.ts` | Downloadable Code Connect formatter. |
 | `src/codegen.ts` | TSX generation, legacy metadata migration, and diagnostics. |
-| `src/inspect/` | Dev-Mode-parity selected-layer CSS partitioning and connected-component enumeration. |
 | `src/layout/` | Full selected-tree styled-components React generation, token-aware Figma CSS extraction, atomic component resolution, naming, per-request caches, and bounded traversal/concurrency. |
 | `src/sync-tokens/` | Pure serialization of Figma variable collections to CSS, JSON, Tailwind, Markdown, and Nested TypeScript. |
+| `src/color-profile.ts` | Pure sRGB/Display-P3/HSL/HSB/OKLAB/OKLCH normalization shared by token, documentation, and Design Health exports. |
+| `src/main/color-profile.ts` | Figma document color-profile reader (`figma.root.documentColorProfile`) used by the color-normalizing adapters. |
 | `src/documentation/` | Automated documentation frame generation, style sources, markdown docs, and in-place canvas reconciliation. |
 | `src/design-health/` | Pure token linting, confidence ranking, audit summary models. |
 | `src/types.ts` | Shared messages, persisted schema, and domain types. |
@@ -103,11 +103,10 @@ Dev Mode TSX codegen
 `mappingDocument` preserves authoring snapshots and reconciliation state.
 `propMappings` is the stable runtime table consumed by code generation.
 
-Selected-tree generation and selected-layer inspection share one
-`GenerationContext` per Dev Mode request. The context deduplicates component,
-connection, variable, and node-CSS reads; each traversal retains an independent
-node budget, and sibling async work is bounded while results remain in Figma
-document order.
+Selected-tree generation uses one `GenerationContext` per Dev Mode request.
+The context deduplicates component, connection, variable, and node-CSS reads;
+each traversal retains an independent node budget, and sibling async work is
+bounded while results remain in Figma document order.
 
 ## Persisted data and compatibility
 
@@ -144,7 +143,7 @@ When a user-facing mapping or maintenance behavior changes, update the relevant
 guide in the same change. When a section's module map, boundary, or invariants
 change, update its section guide too:
 
-- [Section guide index](sections-index.md) and the seven `section-*.md` guides
+- [Section guide index](sections-index.md) and the six `section-*.md` guides
   for module-level architecture and the rules each section enforces.
 - [Design Health — How It Works](section-design-health.md) for canvas auditing, token linting, auto-binding, and library health.
 

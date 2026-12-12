@@ -10,7 +10,10 @@ export interface TokenCandidateInput {
   variableId: string;
   variableName: string;
   variableKey?: string;
-  resolvedType: 'COLOR' | 'FLOAT' | 'STRING' | 'BOOLEAN';
+  // Mirrors Figma's resolved types. EASING/TIMING are never offered as
+  // Design Health candidates, but the adapter's resolved-type union includes
+  // them and they are filtered out when their value normalizes to undefined.
+  resolvedType: 'COLOR' | 'FLOAT' | 'STRING' | 'BOOLEAN' | 'EASING' | 'TIMING';
   scopes: string[];
   value: string | number;
 }

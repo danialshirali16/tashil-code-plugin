@@ -36,7 +36,13 @@ type FrameOptions = {
   paddingRight?: number;
   paddingBottom?: number;
   paddingLeft?: number;
-  primaryAxisAlignItems?: 'MIN' | 'CENTER' | 'MAX' | 'SPACE_BETWEEN';
+  primaryAxisAlignItems?:
+    | 'MIN'
+    | 'CENTER'
+    | 'MAX'
+    | 'SPACE_BETWEEN'
+    | 'SPACE_EVENLY'
+    | 'SPACE_AROUND';
   counterAxisAlignItems?: 'MIN' | 'CENTER' | 'MAX' | 'BASELINE';
   layoutSizingHorizontal?: 'FIXED' | 'HUG' | 'FILL';
   layoutSizingVertical?: 'FIXED' | 'HUG' | 'FILL';
@@ -44,8 +50,13 @@ type FrameOptions = {
   height?: number;
   x?: number;
   y?: number;
+  rotation?: number;
+  relativeTransform?: readonly (readonly [number, number, number])[];
+  transform3d?: { readonly type: string } | null;
+  scene3d?: unknown;
   visible?: boolean;
   effectStyleId?: unknown;
+  textWrapStyle?: string;
   css?: Record<string, string>;
   boundVariables?: Record<string, { id: string }>;
 };
@@ -83,6 +94,10 @@ export function frame(
     height: options.height ?? 200,
     x: options.x ?? 0,
     y: options.y ?? 0,
+    rotation: options.rotation ?? 0,
+    relativeTransform: options.relativeTransform,
+    transform3d: options.transform3d,
+    scene3d: options.scene3d,
     name,
     parent: { type: 'PAGE' },
     type: 'FRAME',
@@ -131,6 +146,8 @@ type ChildLayoutOptions = {
   css?: Record<string, string>;
   /** string = single text style; a symbol = mixed runs. */
   textStyleId?: unknown;
+  /** Figma paragraph wrap style (`AUTO` / `BALANCE` / `PRETTY`). */
+  textWrapStyle?: string;
   /** string = single effect style id. */
   effectStyleId?: unknown;
   /** Mock for `TextNode.getStyledTextSegmentsAsync` (mixed-style runs). */
@@ -164,6 +181,9 @@ export function text(
       : {}),
     ...(childOptions.effectStyleId !== undefined
       ? { effectStyleId: childOptions.effectStyleId }
+      : {}),
+    ...(childOptions.textWrapStyle !== undefined
+      ? { textWrapStyle: childOptions.textWrapStyle }
       : {}),
     ...(childOptions.getStyledTextSegmentsAsync
       ? { getStyledTextSegmentsAsync: childOptions.getStyledTextSegmentsAsync }

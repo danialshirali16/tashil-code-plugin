@@ -19,6 +19,7 @@ import {
   isDocumentationGenerationCancelledError,
   type DocumentationGenerationCancellation,
 } from './generation-cancellation';
+import { formatDuration } from '../sync-tokens/serialize';
 
 export const FRAME_WIDTH = 1900;
 const TOKEN_DOC_HORIZONTAL_PADDING = 200;
@@ -1077,15 +1078,36 @@ function createProceduralTokenItem(name: string, width: number): FrameNode {
   return item;
 }
 
+type ValueItemValue = {
+  aliasTargetName?: string;
+  hexColor?: string;
+  rawValue: string | number | boolean;
+  resolvedType?: 'BOOLEAN' | 'COLOR' | 'FLOAT' | 'STRING' | 'EASING' | 'TIMING';
+  unit?: string;
+};
+
+export function formatValueItemDisplayText(val: ValueItemValue | undefined): string {
+  const value = val?.aliasTargetName
+    ?? (val?.resolvedType === 'TIMING' && typeof val.rawValue === 'number'
+      ? formatDuration(val.rawValue)
+      : val?.rawValue)
+    ?? '-';
+  return String(value);
+}
+
+export function createSolidPaintForHex(hexColor: string): SolidPaint {
+  const alpha = hexColor.replace('#', '').length === 8
+    ? parseInt(hexColor.slice(-2), 16) / 255
+    : undefined;
+  return {
+    color: hexToRgb(hexColor),
+    type: 'SOLID',
+    ...(alpha === undefined ? {} : { opacity: alpha }),
+  };
+}
+
 export function resolveValueItemVariantType(
-  val:
-    | {
-        aliasTargetName?: string;
-        hexColor?: string;
-        rawValue: string | number | boolean;
-        resolvedType?: 'BOOLEAN' | 'COLOR' | 'FLOAT' | 'STRING';
-      }
-    | undefined,
+  val: ValueItemValue | undefined,
   collectionIdOrStyleKind?: string,
 ): string {
   if (collectionIdOrStyleKind === 'typography') {
@@ -1097,6 +1119,12 @@ export function resolveValueItemVariantType(
   if (val?.resolvedType === 'COLOR' || val?.hexColor) {
     return 'Color';
   }
+  // The Value Item component set has no Easing/Duration variants. String is
+  // the explicit fallback; check it before the numeric TIMING value would be
+  // mistaken for a Number token.
+  if (val?.resolvedType === 'EASING' || val?.resolvedType === 'TIMING') {
+    return 'String';
+  }
   if (val?.resolvedType === 'FLOAT' || typeof val?.rawValue === 'number') {
     return 'Number';
   }
@@ -1107,25 +1135,18 @@ export function resolveValueItemVariantType(
 }
 
 export async function createValueItemNode(
-  val:
-    | {
-        aliasTargetName?: string;
-        hexColor?: string;
-        rawValue: string | number | boolean;
-        resolvedType?: 'BOOLEAN' | 'COLOR' | 'FLOAT' | 'STRING';
-      }
-    | undefined,
+  val: ValueItemValue | undefined,
   variableId?: string,
   collectionIdOrStyleKind?: string,
 ): Promise<SceneNode> {
   const valueItemSet = await findComponentSet('1929:52304');
-  const displayText = val?.aliasTargetName ?? val?.rawValue ?? '-';
+  const displayText = formatValueItemDisplayText(val);
 
   const variantType = resolveValueItemVariantType(val, collectionIdOrStyleKind);
 
   let solidPaint: SolidPaint | null = null;
   if (val?.hexColor) {
-    solidPaint = { color: hexToRgb(val.hexColor), type: 'SOLID' };
+    solidPaint = createSolidPaintForHex(val.hexColor);
     if (variableId) {
       try {
         const variable = await figma.variables.getVariableByIdAsync(variableId);
@@ -1305,7 +1326,7 @@ export async function createValueColumn(
 }
 
 function createProceduralValueItem(
-  val: { aliasTargetName?: string; hexColor?: string; rawValue: string | number | boolean } | undefined,
+  val: ValueItemValue | undefined,
   width: number,
   boundPaint?: SolidPaint | null,
 ): FrameNode {
@@ -1328,7 +1349,7 @@ function createProceduralValueItem(
     swatch.name = 'Color Icon';
     swatch.resize(24, 24);
     swatch.cornerRadius = 6;
-    swatch.fills = [boundPaint ?? { color: hexToRgb(val.hexColor), type: 'SOLID' }];
+    swatch.fills = [boundPaint ?? createSolidPaintForHex(val.hexColor)];
     swatch.strokes = [{ color: { r: 0, g: 0, b: 0 }, opacity: 0.08, type: 'SOLID' }];
     swatch.strokeWeight = 1.5;
     item.appendChild(swatch);
@@ -1345,8 +1366,8 @@ function createProceduralValueItem(
   pill.cornerRadius = 8;
   pill.fills = [{ color: { r: 0.953, g: 0.957, b: 0.965 }, type: 'SOLID' }];
 
-  const displayText = val?.aliasTargetName ?? val?.rawValue ?? '-';
-  const pillText = createTextNode(String(displayText), 14, FONT_MONO, {
+  const displayText = formatValueItemDisplayText(val);
+  const pillText = createTextNode(displayText, 14, FONT_MONO, {
     r: 0.063,
     g: 0.094,
     b: 0.157,
@@ -1883,7 +1904,8 @@ function createTextNode(
 }
 
 export function hexToRgb(hex: string): RGB {
-  const cleaned = hex.replace('#', '');
+  // Accept both #RRGGBB and #RRGGBBAA; composited alpha is handled separately.
+  const cleaned = hex.replace('#', '').slice(0, 6);
   const bigint = parseInt(cleaned, 16);
   return {
     r: ((bigint >> 16) & 255) / 255,

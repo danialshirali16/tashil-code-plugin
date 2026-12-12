@@ -82,8 +82,8 @@ The component inventory includes three design-system maintenance tools:
 
    **Storybook URL (optional)**
    The matching Storybook story or docs URL. Use a complete `http://` or
-   `https://` address. When provided, it appears in generated reference
-   information and can be opened from **Inspect Code**.
+   `https://` address. When provided, it appears in the Dev Mode
+   **References** block.
 
    ```txt
    https://storybook.example.com/?path=/story/components-button--primary
@@ -99,8 +99,8 @@ The component inventory includes three design-system maintenance tools:
 
    **Source URL (optional)**
    A browser URL for the source file, kept separately from the repository path.
-   Use a complete `http://` or `https://` address. The URL can be opened from
-   **Inspect Code**, while the source path remains available to copy.
+   Use a complete `http://` or `https://` address. The URL appears in the Dev
+   Mode **References** block, while the source path remains available to copy.
 
    ```txt
    https://github.com/example/tashil-ui/blob/main/src/components/Button/Button.tsx
@@ -209,8 +209,8 @@ The component inventory includes three design-system maintenance tools:
    instance-swap component, so changing the icon does not require updating its
    component ID or name in the saved mappings.
 
-   Dev Mode and **Inspect Code** show mapping diagnostics separately from the
-   pasteable TSX when an active Figma property or value has no mapping. They also
+   Dev Mode shows mapping diagnostics in its `Notes` block, separately from the
+   pasteable TSX, when an active Figma property or value has no mapping. They also
    report when multiple active mappings target the same React prop; that
    conflicting prop is omitted until the mappings use unique targets. The
    generated children own the React `children` prop, and legacy icon-only
@@ -243,14 +243,12 @@ The plugin stores the connection metadata on the selected Figma component using 
 4. Choose **Tashil UI**.
 5. Confirm that the generated snippet uses the correct component name, import path, and props.
 
-The native Dev Mode codegen result keeps references in a plaintext section.
-The plugin's **Inspect Code** tab presents valid Storybook and source URLs as
-browser actions and provides a separate copy action for the source path.
+The native Dev Mode codegen result keeps references in a plaintext `References`
+section.
 
 You can also select a frame, group, or section containing component instances
 to generate a complete styled-components React module with those connected
-usages embedded. See [Generate and inspect a frame](inspect-frame.md) for
-details.
+usages embedded.
 
 ## How Prop Mapping Works
 
@@ -383,8 +381,7 @@ icon name/path with the real export used by your library.
 Reading legacy metadata never rewrites the Figma component. A supported legacy
 connection upgrades to version 4 only after an explicit, valid save. Malformed
 data, invalid version values, unsupported historical shapes, and future schema
-versions are shown as stored-connection issues in Connect, Inspect, and Dev
-Mode. Saving and clearing are refused in that state so the original shared
+versions are shown as stored-connection issues in Connect and Dev Mode. Saving and clearing are refused in that state so the original shared
 plugin data cannot be overwritten, downgraded, or deleted; update the plugin or
 repair the data with a compatible version first.
 

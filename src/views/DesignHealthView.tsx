@@ -29,7 +29,7 @@ import type {
   TokenSuggestion,
 } from '../design-health/types';
 import { filterHighConfidenceIssues } from '../design-health/token-audit';
-import { EmptyInspectState } from '../components/common';
+import { EmptyState } from '../components/common';
 import { IconInteractionClickSmall48 } from '../ui-assets';
 
 export interface DesignHealthViewProps {
@@ -212,7 +212,7 @@ export function DesignHealthView(props: DesignHealthViewProps): h.JSX.Element {
   // If the scan failed with no previous result, offer a retry.
   if (status === 'error' && !scanResult) {
     return (
-      <EmptyInspectState
+      <EmptyState
         actionLabel="Retry Audit"
         icon={<IconWarningSmall24 />}
         label={message || 'Unable to audit the selected layer. Select another layer or retry.'}
@@ -234,7 +234,7 @@ export function DesignHealthView(props: DesignHealthViewProps): h.JSX.Element {
 
   if (!scanResult) {
     return (
-      <EmptyInspectState
+      <EmptyState
         icon={<IconInteractionClickSmall48 />}
         label="Select a frame or layer on the canvas to inspect its design health"
       />

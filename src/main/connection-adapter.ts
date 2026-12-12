@@ -15,7 +15,6 @@ import {
   serializeConnectionExport,
   type ConnectionExportEntry,
 } from '../connection-portability';
-import { generateCodeConnectFile } from '../code-connect';
 import { createReactPropIdentifier } from '../prop-mappings';
 import { createSemanticNodeTree } from '../semantic/figma-adapter';
 import { extractFigmaSemanticSnapshot } from '../semantic/figma-extractor';
@@ -40,7 +39,6 @@ import {
   type ExportConnectionsResultHandler,
   type FigmaComponentSnapshot,
   type FigmaPropertyDescriptor,
-  type GenerateCodeConnectResultHandler,
   type GenerateStoriesResultHandler,
   type PreviewConnectionImportResultHandler,
   type PropMapping,
@@ -62,7 +60,6 @@ import {
   type ResolvedSelection,
 } from './types';
 import { loadOutputPreferences } from './preferences';
-import { createConnectedOutput } from './codegen-adapter';
 
 export let latestComponentScanId: string | undefined;
 export let latestTargetRequestId: string | undefined;
@@ -232,14 +229,6 @@ export function createSelectionVariantLogic(
     selection.mainComponent,
     selection.componentProperties,
   );
-}
-
-export function createSelectionLayoutName(
-  selection: ResolvedSelection,
-): string | undefined {
-  return selection.mainComponent.type === 'COMPONENT_SET'
-    ? selection.mainComponent.name
-    : undefined;
 }
 
 export function createFigmaComponentSnapshot(
@@ -752,32 +741,6 @@ export async function generateStories(targetToken: string, selectedVariantTokens
   } catch (error) {
     emit<GenerateStoriesResultHandler>('GENERATE_STORIES_RESULT', {
       message: errorMessage(error, 'generate stories'),
-      ok: false,
-    });
-  }
-}
-
-export async function generateCodeConnect(targetToken: string): Promise<void> {
-  try {
-    const resolved = await resolveTargetById(targetToken);
-    if (!resolved.ok) throw new Error(resolved.message);
-    const connection = readConnectionMetadata(resolved.selection.mainComponent);
-    if (!connection.ok) throw new Error(connection.message);
-    if (!figma.fileKey) throw new Error('Save this Figma file before generating Code Connect output.');
-    const output = await createConnectedOutput(
-      connection.metadata,
-      resolved.selection,
-      resolved.selection.mainComponent,
-    );
-    const nodeId = resolved.selection.mainComponent.id.replace(/:/g, '-');
-    const componentUrl = `https://www.figma.com/design/${figma.fileKey}?node-id=${encodeURIComponent(nodeId)}`;
-    emit<GenerateCodeConnectResultHandler>('GENERATE_CODE_CONNECT_RESULT', {
-      ...generateCodeConnectFile(connection.metadata.componentName, componentUrl, output.usage),
-      ok: true,
-    });
-  } catch (error) {
-    emit<GenerateCodeConnectResultHandler>('GENERATE_CODE_CONNECT_RESULT', {
-      message: errorMessage(error, 'generate Code Connect output'),
       ok: false,
     });
   }

@@ -29,7 +29,6 @@ import {
   ComponentInventoryView,
   StorybookGenerator,
 } from './views/ConnectView';
-import { InspectCodeView } from './views/InspectView';
 import { SyncTokensView } from './views/SyncTokensView';
 import { DocumentationView } from './views/DocsView';
 import { DesignHealthView } from './views/DesignHealthView';
@@ -38,7 +37,7 @@ import { HowItWorksView } from './views/HowItWorksView';
 
 export function Plugin(): h.JSX.Element {
   const [view, setView] = useState<'connect' | 'help'>('connect');
-  const [workflowTab, setWorkflowTab] = useState<'connect' | 'generate' | 'sync-tokens' | 'docs' | 'design-health' | 'settings'>('connect');
+  const [workflowTab, setWorkflowTab] = useState<'connect' | 'sync-tokens' | 'docs' | 'design-health' | 'settings'>('connect');
   const [inventoryFilter, setInventoryFilter] = useState<
     'all' | 'not-connected' | 'connected'
   >('all');
@@ -56,7 +55,6 @@ export function Plugin(): h.JSX.Element {
     errorMessage,
     fieldErrors,
     formValues,
-    inspectCodeState,
     inventoryState,
     connectionImportEntries,
     connectionPortabilityMessage,
@@ -64,7 +62,6 @@ export function Plugin(): h.JSX.Element {
     previewConnectionImport,
     applyConnectionImport,
     generateStories,
-    generateCodeConnect,
     storybookGeneration,
     outputPreferences,
     outputPreferencesMessage,
@@ -184,9 +181,8 @@ export function Plugin(): h.JSX.Element {
 
   // WAI-ARIA tabs pattern: Arrow keys move between tabs, Home/End jump to the ends.
   function handleTabKeyDown(event: h.JSX.TargetedKeyboardEvent<HTMLDivElement>): void {
-    const tabs: Array<'connect' | 'generate' | 'sync-tokens' | 'docs' | 'design-health' | 'settings'> = [
+    const tabs: Array<'connect' | 'sync-tokens' | 'docs' | 'design-health' | 'settings'> = [
       'connect',
-      'generate',
       'sync-tokens',
       'docs',
       'design-health',
@@ -194,7 +190,6 @@ export function Plugin(): h.JSX.Element {
     ];
     const tabIds: Record<typeof workflowTab, string> = {
       connect: 'tashil-tab-connect',
-      generate: 'tashil-tab-generate',
       'sync-tokens': 'tashil-tab-sync-tokens',
       docs: 'tashil-tab-docs',
       'design-health': 'tashil-tab-design-health',
@@ -289,18 +284,6 @@ export function Plugin(): h.JSX.Element {
                   type="button"
                 >
                   Components
-                </button>
-                <button
-                  aria-controls="tashil-tabpanel-generate"
-                  aria-selected={workflowTab === 'generate'}
-                  class={workflowTab === 'generate' ? 'reference-tab reference-tab-active' : 'reference-tab'}
-                  id="tashil-tab-generate"
-                  onClick={() => setWorkflowTab('generate')}
-                  role="tab"
-                  tabIndex={workflowTab === 'generate' ? 0 : -1}
-                  type="button"
-                >
-                  Inspect Code
                 </button>
                 <button
                   aria-controls="tashil-tabpanel-sync-tokens"
@@ -401,7 +384,6 @@ export function Plugin(): h.JSX.Element {
                 <StorybookGenerator
                   copyMode={outputPreferences.copyMode}
                   generation={storybookGeneration}
-                  onGenerateCodeConnect={() => generateCodeConnect(targetState.targetToken)}
                   onGenerate={(selectedVariantTokens) => generateStories(targetState.targetToken, selectedVariantTokens)}
                 />
               ) : null}
@@ -482,21 +464,6 @@ export function Plugin(): h.JSX.Element {
               scrollRef={inventoryScrollRef}
             />
           )}
-        </div>
-      ) : null}
-      {view === 'connect' && workflowTab === 'generate' ? (
-        <div
-          aria-labelledby="tashil-tab-generate"
-          class="tabpanel"
-          id="tashil-tabpanel-generate"
-          role="tabpanel"
-        >
-          <InspectCodeView
-            copyMode={outputPreferences.copyMode}
-            inspectCodeState={inspectCodeState}
-            onGoToConnect={() => setWorkflowTab('connect')}
-            previewDirection={outputPreferences.previewDirection}
-          />
         </div>
       ) : null}
       {view === 'connect' && workflowTab === 'sync-tokens' ? (

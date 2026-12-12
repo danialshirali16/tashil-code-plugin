@@ -1,7 +1,7 @@
 # Token Documentation — How It Works (Architecture & Reconciliation)
 
 Status: Active  
-Last updated: 2026-08-28
+Last updated: 2026-12-12
 
 This document details the architecture, component binding pipeline, dynamic grouping heuristics, and in-place reconciliation algorithm powering the **Token Documentation** generator in Tashil Code.
 
@@ -58,7 +58,7 @@ The canvas documentation generator connects to master components from the **Swis
 | `.[Documentation] Section` | `1422:18185` | Section container with headline text, description text, and a `Slot` frame |
 | `.[Table] Header` | `1929:52306` | Header bar for `Token` and `Value` columns |
 | `.[Table] Token Item` | `1929:52305` | Row item showing token name and type indicator |
-| `.[Table] Value Item` | `1929:52304` | Component set (`Type=Color`, `Type=Number`, `Type=Boolean`, `Type=String`, `Type=Texts`, `Type=Effects`). For `Color`, `Color Icon` is bound to the token variable |
+| `.[Table] Value Item` | `1929:52304` | Component set (`Type=Color`, `Type=Number`, `Type=Boolean`, `Type=String`, `Type=Texts`, `Type=Effects`). For `Color`, `Color Icon` is bound to the token variable; composed colors carry effective alpha in the swatch. EASING/TIMING use the `String` fallback and `formatValueItemDisplayText` (for example `300ms`) |
 | `Table` | `1929:52307` | Horizontal container housing one Token Column and $N$ Mode Value Columns |
 
 When running in external files where master components cannot be loaded, procedural fallback functions (`createProceduralSection`, `createProceduralValueItem`, etc.) build equivalent auto-layout frames with exact typography, padding, and strokes.
@@ -71,7 +71,7 @@ When generating or updating `.[Table] Value Item` instances:
 
 1. **Paint Variable Attachment**:
    ```ts
-   let solidPaint: SolidPaint = { color: hexToRgb(val.hexColor), type: 'SOLID' };
+   let solidPaint: SolidPaint = createSolidPaintForHex(val.hexColor);
    if (variableId) {
      const variable = await figma.variables.getVariableByIdAsync(variableId);
      if (variable) {
@@ -79,6 +79,10 @@ When generating or updating `.[Table] Value Item` instances:
      }
    }
    ```
+   `createSolidPaintForHex` parses 6- and 8-digit hex; an 8-digit value's
+   trailing alpha byte becomes `SolidPaint.opacity`, so composed-color and
+   translucent variable swatches stay translucent. The in-place updater and
+   the procedural fallback use the same helper.
 2. **Swatch Fill Propagation**:
    The bound `solidPaint` is assigned to `swatch.fills` (`Color Icon` layer) and all immediate child shapes.
 3. **Live Sync**:

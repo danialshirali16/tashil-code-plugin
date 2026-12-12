@@ -28,7 +28,8 @@ import {
   safeFindTextNodes,
   safeFindAll,
   setTokenSectionTitleVisibility,
-  hexToRgb,
+  createSolidPaintForHex,
+  formatValueItemDisplayText,
   alignTierTopRight,
 } from './figma-canvas-writer';
 import type { DocumentationGenerationCancellation } from './generation-cancellation';
@@ -314,14 +315,14 @@ export async function updateTokenDocFrameInPlace(
             if (i % 16 === 0) await cancellation?.yieldToMain();
             const token = section.tokens[i];
             const val = token.valuesByMode[mode.modeId];
-            const displayText = val?.aliasTargetName ?? val?.rawValue ?? '-';
+            const displayText = formatValueItemDisplayText(val);
 
             if (i < existingValueItems.length) {
               const existingItem = existingValueItems[i];
 
               // Update swatch if color
               if (val?.hexColor) {
-                let solidPaint: SolidPaint = { color: hexToRgb(val.hexColor), type: 'SOLID' };
+                let solidPaint: SolidPaint = createSolidPaintForHex(val.hexColor);
                 if (token.id) {
                   try {
                     const variable = await figma.variables.getVariableByIdAsync(token.id);
@@ -372,7 +373,7 @@ export async function updateTokenDocFrameInPlace(
                 if (textNode.fontName !== figma.mixed) {
                   await figma.loadFontAsync(textNode.fontName);
                 }
-                textNode.characters = String(displayText);
+                textNode.characters = displayText;
               }
               updatedTokensCount += 1;
             } else {

@@ -11,7 +11,6 @@ import {
   type ExportConnectionsHandler,
   type ExportTokensHandler,
   type FocusNodeHandler,
-  type GenerateCodeConnectHandler,
   type GenerateComponentDocsHandler,
   type GenerateStoriesHandler,
   type GenerateStyleDocsHandler,
@@ -61,7 +60,6 @@ import {
   applyConnectionImport,
   clearConnection,
   exportConnections,
-  generateCodeConnect,
   generateStories,
   openExternalReference,
   previewConnectionImport,
@@ -96,7 +94,6 @@ export default function (): void {
   on<PreviewConnectionImportHandler>('PREVIEW_CONNECTION_IMPORT', ({ raw }) => { void previewConnectionImport(raw); });
   on<ApplyConnectionImportHandler>('APPLY_CONNECTION_IMPORT', ({ choices }) => { void applyConnectionImport(choices); });
   on<GenerateStoriesHandler>('GENERATE_STORIES', (payload) => { void generateStories(payload.targetToken, payload.selectedVariantTokens); });
-  on<GenerateCodeConnectHandler>('GENERATE_CODE_CONNECT', ({ targetToken }) => { void generateCodeConnect(targetToken); });
   on<LoadOutputPreferencesHandler>('LOAD_OUTPUT_PREFERENCES', () => { void emitOutputPreferences(); });
   on<SaveOutputPreferencesHandler>('SAVE_OUTPUT_PREFERENCES', ({ preferences }) => { void saveOutputPreferences(preferences); });
 

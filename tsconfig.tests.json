@@ -7,6 +7,8 @@
     "types": []
   },
   "include": [
+    "src/color-profile.ts",
+    "src/color-profile.test.ts",
     "src/codegen.test.ts",
     "src/ci-manifest.test.ts",
     "src/code-connect.test.ts",
@@ -20,8 +22,6 @@
     "src/source-schema.test.ts",
     "src/source-upload.test.ts",
     "src/storybook.test.ts",
-    "src/inspect/inspect.test.ts",
-    "src/inspect/accessibility.test.ts",
     "src/layout/imports.test.ts",
     "src/sync-tokens/*.test.ts",
     "src/design-health/*.ts",

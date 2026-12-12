@@ -5,6 +5,7 @@
     "types": ["@figma/plugin-typings"]
   },
   "include": [
+    "src/color-profile.ts",
     "src/main.ts",
     "src/main/*.ts",
     "src/codegen.ts",
@@ -13,12 +14,7 @@
     "src/output-preferences.ts",
     "src/external-url.ts",
     "src/types.ts",
-    "src/inspect/types.ts",
-    "src/inspect/accessibility.ts",
-    "src/inspect/css-partition.ts",
-    "src/inspect/node-css.ts",
-    "src/inspect/inspect-frame.ts",
-    "src/inspect/usage-snippet.ts",
+    "src/layout/usage-snippet.ts",
     "src/layout/fixtures.ts",
     "src/layout/types.ts",
     "src/layout/imports.ts",

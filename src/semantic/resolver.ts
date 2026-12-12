@@ -6,9 +6,9 @@
  * emitted or omitted target carries a structured explanation, and runtime
  * requirements are listed separately so they never read as mapping errors.
  *
- * One resolution path feeds Dev Mode, Inspect Code, and Layout Composer; the
- * result is a plain {@link ComponentUsage} so the connected component remains
- * one atomic node in layout generation.
+ * One resolution path feeds Dev Mode and the layout pipeline; the result is a
+ * plain {@link ComponentUsage} so the connected component remains one atomic
+ * node in layout generation.
  */
 
 import type { ComponentUsage } from '../layout/types';
@@ -663,7 +663,7 @@ function isNestedIconPropertyBinding(binding: SemanticBinding): boolean {
 /**
  * Icon slots conventionally expose the selected glyph through a nested
  * instance's `name` (or `iconName`) component property. Preserve that identity
- * when formatting the connected child for Inspect Code.
+ * when formatting the connected child for Dev Mode.
  */
 function readNestedIconName(
   binding: SemanticBinding,

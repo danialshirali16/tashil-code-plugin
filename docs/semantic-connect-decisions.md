@@ -49,17 +49,17 @@ connections are untouched and byte-stable.
 
 ## D. One generation pipeline
 
-Dev Mode, Inspect Code, **and** Layout Composer / frame inspection resolve a
-connection through the same code path (`createConnectedOutput` in `main.ts`,
-`createConnectedUsage` in the layout resolver). Parity is a test invariant, not
-a convention.
+Dev Mode and the layout pipeline resolve a connection through the same code
+path (`createConnectedOutput` in `main.ts`, `createConnectedUsage` in the layout
+resolver). Dev Mode is the only code-generation surface; keep the two paths
+aligned.
 
 Nested design values resolve differently by surface, deliberately:
 
 | Surface | Top-level props | Nested values |
 | --- | --- | --- |
-| Dev Mode / Inspect (component selected) | live from the instance | live from the instance subtree (overrides win) |
-| Layout Composer / frame inspection | live from the instance | from the recipe's captured snapshot |
+| Dev Mode (component selected) | live from the instance | live from the instance subtree (overrides win) |
+| Layout pipeline (frame selected) | live from the instance | from the recipe's captured snapshot |
 
 The layout path uses captured samples so it never traverses a connected
 component's internals — preserving the atomic-boundary invariant.

@@ -24,7 +24,7 @@ import type {
 import { IconDetach48 } from '../ui-assets';
 import {
   CopyButton,
-  EmptyInspectState,
+  EmptyState,
   Field,
 } from '../components/common';
 
@@ -324,7 +324,7 @@ export function SyncTokensView(props: {
   if (collections.length === 0) {
     if (collectionsStatus === 'error') {
       return (
-        <EmptyInspectState
+        <EmptyState
           actionLabel="Retry"
           icon={<IconDetach48 />}
           label={collectionsError || 'Could not load variable collections.'}
@@ -333,7 +333,7 @@ export function SyncTokensView(props: {
       );
     }
     return (
-      <EmptyInspectState
+      <EmptyState
         icon={<IconFolder24 />}
         label={busy ? 'Loading collections…' : 'No variable collections in this file.'}
       />

@@ -688,52 +688,6 @@
   padding: 6px 0;
 }
 
-.accessibility-checks {
-  border: 1px solid var(--figma-color-border);
-  border-radius: 8px;
-  margin-bottom: 12px;
-  padding: 12px;
-}
-
-.accessibility-checks h2,
-.accessibility-checks p {
-  margin: 0;
-}
-
-.accessibility-checks h2 {
-  font-size: 12px;
-  margin-bottom: 8px;
-}
-
-.accessibility-checks p {
-  color: var(--figma-color-text-secondary);
-  font-size: 10px;
-  margin-top: 6px;
-}
-
-.accessibility-badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.accessibility-badge {
-  border-radius: 999px;
-  font-size: 10px;
-  padding: 3px 7px;
-  text-transform: capitalize;
-}
-
-.accessibility-badge-pass {
-  background: var(--figma-color-bg-success-tertiary);
-  color: var(--figma-color-text-success);
-}
-
-.accessibility-badge-warning {
-  background: var(--figma-color-bg-warning-tertiary);
-  color: var(--figma-color-text-warning);
-}
-
 .output-settings-view {
   box-sizing: border-box;
   margin: 0 auto;

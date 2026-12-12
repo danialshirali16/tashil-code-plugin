@@ -4,7 +4,7 @@
  * This is the only place that bridges a connected instance to its production
  * `ComponentUsage`. It reuses the exported validation/migration helpers from
  * `codegen.ts` and `createComponentUsage` so a layout's component output is
- * byte-identical to selecting that instance alone in Dev Mode / Inspect Code.
+ * byte-identical to selecting that instance alone in Dev Mode.
  *
  * The instance's internal Figma children are never visited — the roadmap's
  * atomic-boundary invariant.

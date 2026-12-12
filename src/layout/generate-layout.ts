@@ -47,6 +47,7 @@ function summarizeFidelity(document: LayoutDocument): GeneratedLayout['fidelity'
     'root-fixed-size-omitted',
     'unsupported-effect',
     'unsupported-layout-mode',
+    'unsupported-transform',
   ]);
 
   return {

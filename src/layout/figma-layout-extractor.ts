@@ -19,6 +19,7 @@ import type {
   ChildStyle,
   CompositionNode,
   ContainerCompositionNode,
+  CssDeclaration,
   CssTokenReference,
   LayoutDiagnostic,
   LayoutDocument,
@@ -51,6 +52,8 @@ export type LayoutSourceNode = {
   primaryAxisAlignItems?: string | null;
   counterAxisAlignItems?: string | null;
   characters?: string;
+  /** `TextWrapStyle | figma.mixed` on real nodes; narrowed at read time. */
+  textWrapStyle?: unknown;
   layoutPositioning?: string | null;
   layoutGrow?: number | null;
   layoutAlign?: string | null;
@@ -60,6 +63,10 @@ export type LayoutSourceNode = {
   height?: number | null;
   x?: number | null;
   y?: number | null;
+  rotation?: number | null;
+  relativeTransform?: readonly (readonly [number, number, number])[] | null;
+  transform3d?: { readonly type: string } | null;
+  scene3d?: unknown | null;
   boundVariables?: object;
   /** string = single text style; the `figma.mixed` symbol = multiple runs. */
   textStyleId?: unknown;
@@ -246,6 +253,7 @@ async function traverseRoot(
 ): Promise<CompositionNode> {
   traversal.visit();
   const path = [rootName];
+  pushTransformDiagnostic(root, path, diagnostics);
 
   if (root.type === 'TEXT') {
     return resolveTextNode(root, path, classNames, diagnostics, false, tokens);
@@ -407,6 +415,7 @@ async function traverseChild(
   tokens: StructuralTokenResolver,
   depth: number,
 ): Promise<CompositionNode | null> {
+  pushTransformDiagnostic(child, layerPath, diagnostics);
   if (child.type === 'INSTANCE') {
     return resolveInstanceNode(
       child as unknown as InstanceLike,
@@ -539,12 +548,12 @@ async function resolveTextNode(
   tokens: StructuralTokenResolver,
 ): Promise<CompositionNode> {
   const childStyle = await getChildStyle(node, tokens, parentIsFreeform);
-  const declarations = await readCssDeclarations(
+  const declarations = applyTextWrapStyle(node, await readCssDeclarations(
     node,
     tokens,
     diagnostics,
     layerPath,
-  );
+  ));
   const [textStyleName, effectStyleName] = await Promise.all([
     tokens.resolveTextStyleName(node),
     tokens.resolveEffectStyleName(node),
@@ -564,6 +573,24 @@ async function resolveTextNode(
         }
       : {}),
   };
+}
+
+function applyTextWrapStyle(
+  node: LayoutSourceNode,
+  declarations: readonly CssDeclaration[],
+): CssDeclaration[] {
+  const wrap = node.textWrapStyle;
+  if (wrap !== 'BALANCE' && wrap !== 'PRETTY') {
+    return [...declarations];
+  }
+  if (declarations.some(({ property }) => property.trim().toLowerCase() === 'text-wrap')) {
+    return [...declarations];
+  }
+  return [...declarations, {
+    property: 'text-wrap',
+    value: wrap.toLowerCase(),
+    source: 'layout',
+  }];
 }
 
 function containerNode(
@@ -894,6 +921,62 @@ function isAutoLayout(node: LayoutSourceNode): boolean {
   return node.layoutMode === 'HORIZONTAL' || node.layoutMode === 'VERTICAL';
 }
 
+function pushTransformDiagnostic(
+  node: LayoutSourceNode,
+  layerPath: string[],
+  diagnostics: LayoutDiagnostic[],
+): void {
+  const transform = describeUnsupportedTransform(node);
+  if (transform === null) {
+    return;
+  }
+  diagnostics.push({
+    severity: 'warning',
+    reason: 'unsupported-transform',
+    message: `"${node.name}" ${transform}; the generated layout does not reproduce it.`,
+    nodeId: node.id,
+    layerPath,
+  });
+}
+
+function describeUnsupportedTransform(node: LayoutSourceNode): string | null {
+  if (node.transform3d !== undefined && node.transform3d !== null && node.transform3d.type !== 'NONE') {
+    return 'uses a 3D transform';
+  }
+  if (node.scene3d !== undefined && node.scene3d !== null) {
+    return 'uses a 3D scene';
+  }
+  if (
+    typeof node.rotation === 'number'
+    && Math.abs(node.rotation) > 0.01
+  ) {
+    return `is rotated ${node.rotation}°`;
+  }
+  if (hasNonIdentityLinearTransform(node.relativeTransform)) {
+    return 'uses a non-identity transform';
+  }
+  return null;
+}
+
+function hasNonIdentityLinearTransform(
+  transform: LayoutSourceNode['relativeTransform'],
+): boolean {
+  if (!Array.isArray(transform) || transform.length < 2) {
+    return false;
+  }
+  const first = transform[0];
+  const second = transform[1];
+  if (!Array.isArray(first) || !Array.isArray(second)) {
+    return false;
+  }
+  const [a = 1, b = 0] = first;
+  const [c = 0, d = 1] = second;
+  return Math.abs(a - 1) > 0.001
+    || Math.abs(b) > 0.001
+    || Math.abs(c) > 0.001
+    || Math.abs(d - 1) > 0.001;
+}
+
 function mapSizing(value: string | null | undefined): SizingMode | undefined {
   switch (value) {
     case 'FILL': return 'fill';
@@ -908,6 +991,8 @@ function mapJustify(value: string | null | undefined): LayoutStyle['justifyConte
     case 'CENTER': return 'center';
     case 'MAX': return 'flex-end';
     case 'SPACE_BETWEEN': return 'space-between';
+    case 'SPACE_EVENLY': return 'space-evenly';
+    case 'SPACE_AROUND': return 'space-around';
     default: return 'flex-start';
   }
 }

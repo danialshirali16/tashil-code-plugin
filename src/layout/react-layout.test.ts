@@ -6,7 +6,6 @@ import { createSemanticNodeTree } from '../semantic/figma-adapter';
 import { extractFigmaSemanticSnapshot } from '../semantic/figma-extractor';
 import { createDialogNode, createDialogRecipe } from '../semantic/fixtures';
 import { resolveSemanticUsage } from '../semantic/resolver';
-import { inspectFrame } from '../inspect/inspect-frame';
 import {
   extractLayout,
   type ExtractLayoutOptions,
@@ -165,6 +164,81 @@ describe('full React layout generation', () => {
     expect(generated.tsx).toContain('<CardFields>');
     expect(generated.tsx).toContain('<TextField');
     expect(generated.wrapperCount).toBe(2);
+  });
+
+  it('maps SPACE_EVENLY to space-evenly on a horizontal frame', async () => {
+    const generated = await generate(frame('f:evenly', 'Evenly', [
+      text('t:evenly', 'Label', 'Evenly'),
+    ], {
+      layoutMode: 'HORIZONTAL',
+      primaryAxisAlignItems: 'SPACE_EVENLY',
+    }));
+
+    expectValidTsx(generated.tsx);
+    expect(generated.tsx).toContain('justify-content: space-evenly;');
+  });
+
+  it('maps SPACE_AROUND to space-around on a vertical frame', async () => {
+    const generated = await generate(frame('f:around', 'Around', [
+      text('t:around', 'Label', 'Around'),
+    ], {
+      layoutMode: 'VERTICAL',
+      primaryAxisAlignItems: 'SPACE_AROUND',
+    }));
+
+    expectValidTsx(generated.tsx);
+    expect(generated.tsx).toContain('justify-content: space-around;');
+  });
+
+  it('emits text-wrap for BALANCE/PRETTY without duplicating Figma CSS', async () => {
+    const balanced = await generate(text('t:balanced', 'Headline', 'A balanced headline', {
+      textWrapStyle: 'BALANCE',
+    }));
+    expect(balanced.tsx).toContain('text-wrap: balance;');
+
+    const passthrough = await generate(text('t:pretty', 'Headline', 'A pretty headline', {
+      css: { 'text-wrap': 'pretty' },
+      textWrapStyle: 'PRETTY',
+    }));
+    expect(passthrough.tsx.match(/text-wrap:/g)).toHaveLength(1);
+  });
+
+  it('passes font-variation-settings through from Figma CSS', async () => {
+    const generated = await generate(text('t:variable-font', 'Headline', 'Variable font', {
+      css: { 'font-variation-settings': '"wght" 550' },
+    }));
+
+    expect(generated.tsx).toContain('font-variation-settings: "wght" 550;');
+  });
+
+  it('warns when the root or a child uses a transform the layout cannot reproduce', async () => {
+    const rotated = await generate(frame('f:rotated', 'Rotated', [
+      text('t:rotated', 'Label', 'Rotated'),
+    ], {
+      rotation: 15,
+    }));
+
+    expect(rotated.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        nodeId: 'f:rotated',
+        reason: 'unsupported-transform',
+      }),
+    ]));
+    expect(rotated.fidelity?.omittedDeclarations ?? 0).toBeGreaterThan(0);
+
+    const child3d = frame('f:child3d', 'Child 3D', [], {
+      transform3d: { type: 'FIXED_ORDER' },
+    });
+    const generated = await generate(frame('f:root3d', 'Root 3D', [child3d], {
+      layoutMode: 'HORIZONTAL',
+    }));
+
+    expect(generated.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        nodeId: 'f:child3d',
+        reason: 'unsupported-transform',
+      }),
+    ]));
   });
 
   it('generates a valid React component for a text selection', async () => {
@@ -504,7 +578,7 @@ describe('full React layout generation', () => {
     expect(generated.tsx).toContain('top: var(--spacing-block-badge, 16px);');
   });
 
-  it('bounds sibling work, preserves document order, and shares CSS cache with inspection', async () => {
+  it('bounds sibling work and preserves document order', async () => {
     let active = 0;
     let peak = 0;
     const children = Array.from({ length: 24 }, (_, index) => {
@@ -531,10 +605,7 @@ describe('full React layout generation', () => {
     root.getCSSAsync = rootCss;
     const context = new GenerationContext({ maxConcurrency: 3 });
 
-    const [generated] = await Promise.all([
-      generate(root, { context }),
-      inspectFrame(root, { context }),
-    ]);
+    const generated = await generate(root, { context });
 
     expect(peak).toBeLessThanOrEqual(3);
     expect(rootCss).toHaveBeenCalledTimes(1);

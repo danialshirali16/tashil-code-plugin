@@ -2,9 +2,12 @@ import { emit } from '@create-figma-plugin/utilities';
 import { isRecord } from '../codegen';
 import { diffTokenSnapshots } from '../sync-tokens/export-diff';
 import { createTokenSnapshot, serializeTokenCollection } from '../sync-tokens/serialize-formats';
+import { EASING_TYPES } from '../sync-tokens/types';
 import type {
   AliasValue,
   ColorValue,
+  ComposedColorValue,
+  EasingValue,
   ExportFile,
   ExportOptions,
   ResolvedTokenValue,
@@ -26,6 +29,11 @@ import {
   readTokenExportPreferences,
   type TokenExportPreferences,
 } from '../sync-tokens/preferences';
+import {
+  normalizeColorToSrgb,
+  type DocumentColorProfile,
+} from '../color-profile';
+import { readDocumentColorProfile } from './color-profile';
 import { errorMessage } from './types';
 
 export const TOKEN_EXPORT_HISTORY_KEY = 'tashil-token-export-history-v1';
@@ -186,6 +194,7 @@ export async function generateTokenFiles(
       }
       const tokens = await collectTokens(collection, modeId, {
         collectionsById,
+        documentColorProfile: readDocumentColorProfile(),
         modeFallbackKeys: new Set(),
         modeIdsByCollection: resolvedModeIds,
         preferredModeName: mode?.name ?? '',
@@ -247,6 +256,7 @@ export async function saveTokenExportHistory(files: readonly ExportFile[]): Prom
 
 export type TokenResolutionContext = {
   collectionsById: Map<string, VariableCollection>;
+  documentColorProfile: DocumentColorProfile;
   modeFallbackKeys: Set<string>;
   modeIdsByCollection: Map<string, string>;
   preferredModeName: string;
@@ -351,7 +361,9 @@ export async function normalizeValue(
     return { kind: 'boolean', value: raw };
   }
   if (typeof raw === 'number') {
-    return { kind: 'number', value: raw };
+    return resolvedType === 'TIMING'
+      ? { kind: 'timing', value: raw }
+      : { kind: 'number', value: raw };
   }
   if (typeof raw === 'string') {
     return { kind: 'string', value: raw };
@@ -369,8 +381,14 @@ export async function normalizeValue(
     };
     return { kind: 'alias', value: alias };
   }
+  if (isComposedColorShape(raw)) {
+    return normalizeComposedColor(raw, context, new Set());
+  }
+  if (resolvedType === 'EASING' && isEasingShape(raw)) {
+    return { kind: 'easing', value: raw };
+  }
   if (resolvedType === 'COLOR' || isColorShape(raw)) {
-    const color = toColorValue(raw);
+    const color = toColorValue(raw, context.documentColorProfile);
     if (color !== null) {
       return { kind: 'color', value: color };
     }
@@ -404,8 +422,120 @@ export async function resolveVariableValue(
         ? null
         : resolveVariableValue(target, context, visitedVariableIds);
     }
+    if (isComposedColorShape(raw)) {
+      return normalizeComposedColor(raw, context, visitedVariableIds);
+    }
   }
-  return normalizeResolvedValue(raw, variable.resolvedType);
+  return normalizeResolvedValue(raw, variable.resolvedType, context.documentColorProfile);
+}
+
+async function normalizeComposedColor(
+  raw: { color: unknown; opacity: unknown },
+  context: TokenResolutionContext,
+  visitedVariableIds: Set<string>,
+): Promise<ResolvedTokenValue | null> {
+  const color = await resolveComposedColorSlot(raw.color, context, visitedVariableIds);
+  const opacity = await resolveComposedOpacitySlot(raw.opacity, context, visitedVariableIds);
+  if (color === null || opacity === null) {
+    return null;
+  }
+  const value: ComposedColorValue = {
+    color: color.value,
+    opacity: clamp01(opacity.value),
+    ...(color.alias === undefined ? {} : { colorAlias: color.alias }),
+    ...(opacity.alias === undefined ? {} : { opacityAlias: opacity.alias }),
+  };
+  return { kind: 'composed-color', value };
+}
+
+type ResolvedSlot<T> = { value: T; alias?: AliasValue };
+
+async function resolveComposedColorSlot(
+  slot: unknown,
+  context: TokenResolutionContext,
+  visitedVariableIds: Set<string>,
+): Promise<ResolvedSlot<ColorValue> | null> {
+  if (isColorShape(slot)) {
+    const color = toColorValue(slot, context.documentColorProfile);
+    return color === null ? null : { value: color };
+  }
+  if (isAlias(slot)) {
+    const target = await getVariable(slot.id, context);
+    if (target === null) {
+      return null;
+    }
+    const resolved = await resolveVariableValue(
+      target,
+      context,
+      new Set(visitedVariableIds),
+    );
+    if (resolved?.kind === 'color') {
+      return { value: resolved.value, alias: { targetName: target.name, resolvedValue: resolved } };
+    }
+    if (resolved?.kind === 'composed-color') {
+      const composed = resolved.value;
+      return {
+        value: {
+          ...composed.color,
+          a: (composed.color.a ?? 1) * composed.opacity,
+        },
+        alias: { targetName: target.name, resolvedValue: resolved },
+      };
+    }
+    return null;
+  }
+  return null;
+}
+
+async function resolveComposedOpacitySlot(
+  slot: unknown,
+  context: TokenResolutionContext,
+  visitedVariableIds: Set<string>,
+): Promise<ResolvedSlot<number> | null> {
+  if (typeof slot === 'number') {
+    return { value: slot };
+  }
+  if (isAlias(slot)) {
+    const target = await getVariable(slot.id, context);
+    if (target === null) {
+      return null;
+    }
+    const resolved = await resolveVariableValue(
+      target,
+      context,
+      new Set(visitedVariableIds),
+    );
+    return resolved?.kind === 'number'
+      ? { value: resolved.value, alias: { targetName: target.name, resolvedValue: resolved } }
+      : null;
+  }
+  return null;
+}
+
+function isAlias(value: unknown): value is { type: 'VARIABLE_ALIAS'; id: string } {
+  return typeof value === 'object'
+    && value !== null
+    && (value as { type?: unknown }).type === 'VARIABLE_ALIAS'
+    && typeof (value as { id?: unknown }).id === 'string';
+}
+
+function isComposedColorShape(value: unknown): value is { color: unknown; opacity: unknown } {
+  return typeof value === 'object'
+    && value !== null
+    && 'color' in value
+    && 'opacity' in value;
+}
+
+function isEasingShape(value: unknown): value is EasingValue {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const type = (value as { type?: unknown }).type;
+  return typeof type === 'string' && EASING_TYPES.has(type as EasingValue['type']);
+}
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
 export async function resolveVariableModeId(
@@ -462,18 +592,34 @@ export async function resolveVariableModeId(
 export function normalizeResolvedValue(
   raw: VariableValue,
   resolvedType: VariableResolvedDataType,
+  profile: DocumentColorProfile = 'SRGB',
 ): ResolvedTokenValue | null {
   if (typeof raw === 'boolean') {
     return { kind: 'boolean', value: raw };
   }
   if (typeof raw === 'number') {
-    return { kind: 'number', value: raw };
+    return resolvedType === 'TIMING'
+      ? { kind: 'timing', value: raw }
+      : { kind: 'number', value: raw };
   }
   if (typeof raw === 'string') {
     return { kind: 'string', value: raw };
   }
+  if (resolvedType === 'EASING' && isEasingShape(raw)) {
+    return { kind: 'easing', value: raw };
+  }
+  if (isComposedColorShape(raw)) {
+    const color = isColorShape(raw.color) ? toColorValue(raw.color, profile) : null;
+    if (color !== null && typeof raw.opacity === 'number') {
+      return {
+        kind: 'composed-color',
+        value: { color, opacity: clamp01(raw.opacity) },
+      };
+    }
+    return null;
+  }
   if (resolvedType === 'COLOR' || isColorShape(raw)) {
-    const color = toColorValue(raw);
+    const color = toColorValue(raw, profile);
     return color === null ? null : { kind: 'color', value: color };
   }
   return null;
@@ -487,11 +633,19 @@ export function isColorShape(value: unknown): value is { r: number; g: number; b
   return typeof r === 'number' && typeof g === 'number' && typeof b === 'number';
 }
 
-export function toColorValue(value: unknown): ColorValue | null {
+export function toColorValue(
+  value: unknown,
+  profile: DocumentColorProfile = 'SRGB',
+): ColorValue | null {
   if (!isColorShape(value)) {
     return null;
   }
-  return 'a' in value ? { r: value.r, g: value.g, b: value.b, a: value.a } : { r: value.r, g: value.g, b: value.b };
+  return normalizeColorToSrgb({
+    color: 'a' in value
+      ? { r: value.r, g: value.g, b: value.b, a: value.a }
+      : { r: value.r, g: value.g, b: value.b },
+    profile,
+  });
 }
 
 export function slug(name: string): string {
@@ -502,6 +656,85 @@ export function slug(name: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+type LocalResolvedSlot =
+  | { kind: 'color'; value: ColorValue; alias?: AliasValue }
+  | { kind: 'number'; value: number; alias?: AliasValue };
+
+function resolveLocalComposedColor(
+  raw: { color: unknown; opacity: unknown },
+  variablesById: Map<string, Variable>,
+  modeId: string,
+  profile: DocumentColorProfile,
+  visited: Set<string> = new Set(),
+): ComposedColorValue | null {
+  // Copies keep the color and opacity alias chains independent while still
+  // carrying the current chain, so a composed color that aliases itself in
+  // either slot terminates instead of recursing forever.
+  const color = resolveLocalSlot(raw.color, variablesById, modeId, profile, new Set(visited));
+  const opacity = resolveLocalSlot(raw.opacity, variablesById, modeId, profile, new Set(visited));
+  if (color?.kind !== 'color' || opacity?.kind !== 'number') {
+    return null;
+  }
+  return {
+    color: color.value,
+    opacity: clamp01(opacity.value),
+    ...(color.alias === undefined ? {} : { colorAlias: color.alias }),
+    ...(opacity.alias === undefined ? {} : { opacityAlias: opacity.alias }),
+  };
+}
+
+function resolveLocalSlot(
+  value: unknown,
+  variablesById: Map<string, Variable>,
+  modeId: string,
+  profile: DocumentColorProfile,
+  visited: Set<string>,
+): LocalResolvedSlot | null {
+  if (typeof value === 'number') {
+    return { kind: 'number', value };
+  }
+  if (isColorShape(value)) {
+    const color = toColorValue(value, profile);
+    return color === null ? null : { kind: 'color', value: color };
+  }
+  if (isComposedColorShape(value)) {
+    const composed = resolveLocalComposedColor(value, variablesById, modeId, profile, visited);
+    if (composed === null) {
+      return null;
+    }
+    return {
+      kind: 'color',
+      value: {
+        ...composed.color,
+        a: (composed.color.a ?? 1) * composed.opacity,
+      },
+    };
+  }
+  if (isAlias(value)) {
+    const target = variablesById.get(value.id);
+    if (target === undefined || visited.has(target.id)) {
+      return null;
+    }
+    visited.add(target.id);
+    const targetValue = target.valuesByMode[modeId]
+      ?? Object.values(target.valuesByMode)[0];
+    const resolved = resolveLocalSlot(targetValue, variablesById, modeId, profile, visited);
+    if (resolved === null) {
+      return null;
+    }
+    return {
+      ...resolved,
+      alias: {
+        targetName: target.name,
+        resolvedValue: resolved.kind === 'color'
+          ? { kind: 'color', value: resolved.value }
+          : { kind: 'number', value: resolved.value },
+      },
+    };
+  }
+  return null;
+}
+
 export async function loadRawCollectionData(collectionId: string): Promise<RawCollectionData | null> {
   try {
     const collections = await figma.variables.getLocalVariableCollectionsAsync();
@@ -510,6 +743,7 @@ export async function loadRawCollectionData(collectionId: string): Promise<RawCo
 
     const variables = await figma.variables.getLocalVariablesAsync();
     const variablesById = new Map(variables.map((v) => [v.id, v]));
+    const colorProfile = readDocumentColorProfile();
 
     const tokens: RawCollectionData['tokens'] = [];
     for (const varId of collection.variableIds) {
@@ -531,11 +765,20 @@ export async function loadRawCollectionData(collectionId: string): Promise<RawCo
           }
         }
 
+        const composedColor = isComposedColorShape(resolvedValue)
+          ? resolveLocalComposedColor(resolvedValue, variablesById, mode.modeId, colorProfile)
+          : null;
+        const normalizedColor = composedColor === null && isColorShape(resolvedValue)
+          ? toColorValue(resolvedValue, colorProfile)
+          : null;
         valuesByMode[mode.modeId] = {
           aliasTargetName,
-          isColor: variable.resolvedType === 'COLOR',
+          isColor: variable.resolvedType === 'COLOR' || composedColor !== null,
           isFloat: variable.resolvedType === 'FLOAT',
-          value: (resolvedValue as ColorValue | number | string | boolean) ?? '',
+          resolvedType: variable.resolvedType as VariableResolvedType,
+          value: (composedColor
+            ?? normalizedColor
+            ?? (resolvedValue as ColorValue | number | string | boolean)) ?? '',
         };
       }
 

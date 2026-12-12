@@ -9,7 +9,7 @@
 
 Tashil Code turns the decisions already present in a Figma design system into
 useful production artifacts. Connect a component once and get source-accurate
-React usage in Dev Mode. Inspect a layout before it is built. Export local
+React usage in Dev Mode. Generate a layout from a frame in Dev Mode. Export local
 Variables in formats your codebase can use. Generate and maintain design-system
 specification pages directly on the canvas.
 
@@ -17,7 +17,7 @@ The plugin runs in both Figma Design mode and Dev Mode. Design mode is where
 owners configure connections, export tokens, and create documentation; Dev Mode
 is where developers consume the generated code.
 
-![Connect a component, inspect its generated TSX, and copy it](assets/demo.gif)
+![Connect a component, generate its TSX in Dev Mode, and copy it](assets/demo.gif)
 
 ## What you can do
 
@@ -29,13 +29,12 @@ the mapping; the original source text is never persisted. Connected instances
 then generate pasteable TSX, imports, mapping diagnostics, and optional
 Storybook output.
 
-### Inspect components and layouts
+### Generate layouts in Dev Mode
 
-Use **Inspect Code** in Design mode to preview the same connected-component
-output available in Dev Mode. For frames, groups, sections, and text layers,
-Tashil Code can generate a complete styled-components React module while
-keeping connected instances as atomic production components. It also shows
-Figma's token-aware Layout and Style CSS.
+For frames, groups, sections, and text layers, Tashil Code can generate a
+complete styled-components React module while keeping connected instances as
+atomic production components. Select **Tashil UI** in Dev Mode's Code section;
+the plugin does not open a Design-mode code preview.
 
 ### Sync Figma Variables
 
@@ -78,12 +77,11 @@ the [Privacy policy](PRIVACY.md) for the full data model.
 
 ## Design-mode workspace
 
-The plugin window has six workflows:
+The plugin window has five workflows:
 
 | Tab | Use it for |
 | --- | --- |
 | **Components** | Browse local main components and component sets, create or maintain their React connections, review health, manage connection imports/exports, scan coverage, and generate Storybook stories. |
-| **Inspect Code** | Preview a connected component's code or generate a styled-components module from the selected design layer. |
 | **Sync Tokens** | Export local Variable collections with live file previews and formatting controls. |
 | **Docs** | Generate and maintain token documentation pages and component variant matrices. |
 | **Design Health** | Audit layer token coverage, batch-bind recommended tokens, apply library updates, and track deprecated instances. |
@@ -97,8 +95,8 @@ The plugin window has six workflows:
 3. In **Components**, enter the exported React component name and its import
    path. Upload its `.ts` or `.tsx` props source if you want guided mappings,
    then save the connection.
-4. Select an instance and open **Inspect Code**, or switch Figma to Dev Mode,
-   select **Tashil UI** in the Code section, and copy the generated TSX.
+4. Select an instance, switch Figma to Dev Mode, select **Tashil UI** in the
+   Code section, and copy the generated TSX.
 5. To publish specifications, open **Docs**, choose a token collection or a
    component, review its lightweight preview, then generate the canvas page.
 
@@ -109,14 +107,13 @@ Storybook and source references are optional.
 
 | Surface | Purpose |
 | --- | --- |
-| **Design mode** | Author connections, inspect output, sync tokens, create and update documentation, and change local preferences. |
+| **Design mode** | Author connections, sync tokens, create and update documentation, run Design Health, and change local preferences. |
 | **Dev Mode** | Select an instance or a supported design layer, then choose **Tashil UI** in Figma's Code section to read generated code. Dev Mode never changes the Figma document. |
 
 A connected instance yields its production React usage. A frame, group, section,
 or text layer yields a styled-components module with connected child components
-left intact. The Design-mode Inspect Code view and Dev Mode share the same
-connection-resolution pipeline, so their connected-component output stays in
-parity.
+left intact. Dev Mode is the only code-generation surface and shares one
+connection-resolution pipeline across its single and multi-selection blocks.
 
 ## Documentation workflow
 
@@ -197,7 +194,6 @@ continues to use the previously loaded bundle.
 | [Connect a component](docs/connect-component.md) | Create a connection, map props, import/export connections, scan coverage, or generate Storybook stories. |
 | [Visual prop mappings](docs/prop-mapping.md) | Understand mapping rules, slots, advanced mappings, and examples. |
 | [Maintain a connection](docs/maintain-connections.md) | Review source/Figma drift and reconcile a saved connection. |
-| [Generate and inspect a frame](docs/inspect-frame.md) | Work with full styled-components output and Figma CSS inspection. |
 | [Sync Tokens](docs/sync-tokens.md) | Export Variable collections and understand formats, modes, and naming controls. |
 | [Token Documentation](docs/token-documentation.md) | Generate, update, and export token documentation. |
 | [Design Health](docs/section-design-health.md) | Audit selection design tokens, batch-bind suggestions, and review library updates/deprecations. |
@@ -226,7 +222,6 @@ plugin-side tests use local Figma API doubles.
 | `src/main.ts` | Figma entry point, async Figma API adapter, selection handling, shared plugin-data persistence, Docs generation, and Dev Mode codegen registration. |
 | `src/ui.tsx` / `src/ui-controller.ts` | Preact workflows, UI state, typed message handling, source uploads, reconciliation, and documentation previews. |
 | `src/semantic/` | Recipe-based connections for components whose Figma structure differs from their source API. |
-| `src/inspect/` | Dev-Mode-parity CSS partitioning and connected-component enumeration. |
 | `src/layout/` | Selected-tree styled-components React generation. |
 | `src/sync-tokens/` | Pure token serialization for the supported export formats. |
 | `src/documentation/` | Pure document models plus Figma canvas writers and in-place reconcilers. |

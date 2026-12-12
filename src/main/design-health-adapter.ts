@@ -22,6 +22,8 @@ import type {
   DetachInstancesResultHandler,
   ScanDesignHealthResultHandler,
 } from '../types';
+import { normalizeColorToSrgb } from '../color-profile';
+import { readDocumentColorProfile } from './color-profile';
 import { armProgrammaticSelection } from './selection-adapter';
 
 let latestScanId = '';
@@ -1455,6 +1457,16 @@ function normalizeResolvedTokenValue(
   value: VariableValue,
   resolvedType: VariableResolvedDataType,
 ): string | number | undefined {
+  if (resolvedType === 'COLOR' && isComposedColorValue(value)) {
+    const color = isColorValue(value.color) ? value.color : null;
+    const opacity = typeof value.opacity === 'number' ? value.opacity : undefined;
+    if (color !== null && opacity !== undefined) {
+      return colorToHex(color, (color.a ?? 1) * opacity);
+    }
+    // Composed colors whose slots are still aliases cannot be resolved
+    // synchronously; they are skipped rather than mis-ranked as raw colors.
+    return undefined;
+  }
   if (resolvedType === 'COLOR' && typeof value === 'object' && 'r' in value) {
     return colorToHex(value, 'a' in value ? value.a : undefined);
   }
@@ -1463,16 +1475,44 @@ function normalizeResolvedTokenValue(
   return undefined;
 }
 
+function isComposedColorValue(value: unknown): value is { color: unknown; opacity: unknown } {
+  return typeof value === 'object'
+    && value !== null
+    && 'color' in value
+    && 'opacity' in value;
+}
+
+function isColorValue(value: unknown): value is { r: number; g: number; b: number; a?: number } {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { r, g, b } = value as { r?: unknown; g?: unknown; b?: unknown };
+  return typeof r === 'number' && typeof g === 'number' && typeof b === 'number';
+}
+
 function colorToHex(
   color: { r: number; g: number; b: number },
   alpha?: number,
 ): string {
+  // Design Health compares paints and resolved variable colors against each
+  // other. Both are projected through the document profile, so normalizing
+  // both to sRGB keeps the comparison in one space. Authored `sourceColor` is
+  // display metadata and is deliberately not mixed in here: resolved variable
+  // colors do not carry it, and using it for only one side would make the
+  // exact-match candidates inconsistent.
+  const srgb = normalizeColorToSrgb({
+    color,
+    profile: readDocumentColorProfile(),
+  });
   const toHex = (val: number) => {
     const hex = Math.round(Math.max(0, Math.min(1, val)) * 255).toString(16);
     return hex.length === 1 ? '0' + hex : hex;
   };
-  const rgb = `#${toHex(color.r)}${toHex(color.g)}${toHex(color.b)}`;
-  const normalizedAlpha = alpha ?? 1;
+  const rgb = `#${toHex(srgb.r)}${toHex(srgb.g)}${toHex(srgb.b)}`;
+  // An explicit alpha is the effective alpha (paint opacity or a composed
+  // color's alpha product); fall back to the color's own alpha only when the
+  // caller did not supply one.
+  const normalizedAlpha = alpha ?? srgb.a ?? 1;
   return normalizedAlpha < 0.999
     ? `${rgb}${toHex(normalizedAlpha)}`.toUpperCase()
     : rgb.toUpperCase();

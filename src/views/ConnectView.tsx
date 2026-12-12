@@ -41,7 +41,6 @@ import { Field, getFieldErrorId } from '../components/common';
 export function StorybookGenerator(props: {
   copyMode: OutputPreferences['copyMode'];
   generation: ReturnType<typeof useConnectionController>['storybookGeneration'];
-  onGenerateCodeConnect: () => void;
   onGenerate: (selectedVariantTokens?: string[]) => void;
 }): h.JSX.Element {
   const [selected, setSelected] = useState<string[]>([]);
@@ -58,7 +57,6 @@ export function StorybookGenerator(props: {
         <h2 id="storybook-generator-heading">Storybook stories</h2>
         <p>Generate deterministic CSF 3 stories from the saved connection and Figma variants.</p>
       </div>
-      <Button onClick={props.onGenerateCodeConnect} secondary>Download Code Connect</Button>
       {props.generation.status === 'idle' || props.generation.status === 'error' ? (
         <Button onClick={() => props.onGenerate()} secondary>Generate stories</Button>
       ) : null}
