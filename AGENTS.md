@@ -24,16 +24,17 @@ These are the load-bearing invariants. Full detail in
 - **`*Async` Figma APIs only.** `documentAccess: "dynamic-page"` makes the
   deprecated sync APIs (`getLocalVariableCollections()`, `getVariableById()`,
   `getMainComponent()`, …) throw. Use the `*Async` variants.
-- **Pure cores are Figma-free.** `src/sync-tokens/`, `src/semantic/` (except
-  `figma-adapter.ts`), `src/layout/` IR, and `src/inspect/` must not import
+- **Pure cores are Figma-free.** `src/color-profile.ts`, `src/sync-tokens/`,
+  `src/semantic/` (except `figma-adapter.ts`), and `src/layout/` IR must not import
   `@figma/plugin-typings` — they compile under the test project, which has none.
   The Figma API is reached only through `src/main.ts` (and the named adapters).
 - **`figma.mode` gates the two surfaces.** Design mode (`figma.mode === 'default'`)
   runs the UI/message layer; Dev Mode returns early and only runs
   `figma.codegen.on('generate')`. Don't cross the gate.
-- **One generation pipeline, three surfaces.** Dev Mode, Inspect Code, and
-  Layout Composer resolve a connection through the same code path. Parity is a
-  test invariant.
+- **One generation pipeline, Dev Mode only.** Dev Mode is the only
+  code-generation surface. Its connected-component, multi-selection, and frame
+  blocks resolve a connection through the same code path; do not fork
+  resolution between them or from the layout pipeline.
 
 ## Before handing off a change
 

@@ -6,7 +6,6 @@ import {
   type CodegenBlock,
   type ComponentInventoryState,
   type ConnectionMetadata,
-  type InspectCodeState,
   type MappingDocument,
   type ExportTokensResultHandler,
   type PreviewTokensResultHandler,
@@ -14,6 +13,8 @@ import {
   type UiTargetState,
 } from './types';
 import { createDialogRecipe } from './semantic/fixtures';
+import { formatEffectColor, formatTextStyleValue } from './main/doc-adapter';
+import type { DocumentColorProfile } from './color-profile';
 import type { ExportOptions } from './sync-tokens/types';
 
 type MessageHandler = (payload: unknown) => void;
@@ -125,6 +126,7 @@ type FrameOptions = {
   layoutSizingVertical?: 'FIXED' | 'HUG' | 'FILL';
   width?: number;
   effectStyleId?: string;
+  fills?: Paint[];
   /** When set, the double exposes `getCSSAsync` resolving to these declarations. */
   css?: { [property: string]: string };
 };
@@ -154,6 +156,7 @@ function createFrame(
     parent: { type: 'PAGE' },
     type: 'FRAME',
     ...(options.effectStyleId ? { effectStyleId: options.effectStyleId } : {}),
+    ...(options.fills ? { fills: options.fills } : {}),
     ...(options.css ? { getCSSAsync: vi.fn(() => Promise.resolve(options.css)) } : {}),
   } as unknown as FrameDouble;
 }
@@ -211,6 +214,7 @@ async function flushPromises(): Promise<void> {
 }
 
 type StartPluginOptions = {
+  documentColorProfile?: DocumentColorProfile;
   effectStyles?: EffectStyle[];
   textStyles?: TextStyle[];
   variableCollections?: VariableCollection[];
@@ -298,7 +302,10 @@ async function startPlugin(options: StartPluginOptions = {}): Promise<{
     on: vi.fn((name: string, handler: () => void) => {
       figmaEvents.set(name, handler);
     }),
-    root: { children: pages },
+    root: {
+      children: pages,
+      documentColorProfile: options.documentColorProfile ?? 'LEGACY',
+    },
     ui: { resize: vi.fn() },
     variables: {
       getLocalVariableCollectionsAsync: vi.fn(() => Promise.resolve(variableCollections)),
@@ -333,6 +340,41 @@ beforeEach(() => {
   utilityMocks.handlers.clear();
   utilityMocks.on.mockClear();
   utilityMocks.showUI.mockClear();
+});
+
+describe('typography style formatting', () => {
+  it('normalizes effect colors with sourceColor and the document profile', async () => {
+    await startPlugin({ documentColorProfile: 'SRGB' });
+    expect(formatEffectColor({
+      a: 1,
+      b: 0,
+      g: 0,
+      r: 0,
+      sourceColor: { b: 0.9, g: 0.2, r: 0.1, space: 'SRGB' },
+    })).toBe('rgba(26, 51, 230, 1)');
+
+    await startPlugin({ documentColorProfile: 'DISPLAY_P3' });
+    expect(formatEffectColor({ a: 1, b: 0.2, g: 0.4, r: 0.9 }))
+      .toBe('rgba(248, 91, 26, 1)');
+  });
+
+  it('includes variable-font axes from fontName.variationSettings', async () => {
+    const style = {
+      boundVariables: {},
+      fontName: {
+        family: 'Inter',
+        style: 'Regular',
+        variationSettings: { slnt: -10, wght: 550 },
+      },
+      fontSize: 16,
+      letterSpacing: { unit: 'PIXELS', value: 0 },
+      lineHeight: { unit: 'PIXELS', value: 24 },
+    } as unknown as TextStyle;
+
+    await expect(formatTextStyleValue(style, new Map())).resolves.toContain(
+      'Inter Regular (slnt -10, wght 550)',
+    );
+  });
 });
 
 describe('Design mode plugin window', () => {
@@ -625,6 +667,48 @@ describe('Design Health mutations', () => {
     ]));
     expect(resolveForConsumer).toHaveBeenCalledWith(frame);
     expect(resolveForConsumer).toHaveBeenCalledTimes(1);
+  });
+
+  it('ranks a composed color variable by its effective alpha', async () => {
+    const composedVariable = {
+      id: 'composed-red',
+      key: 'composed-red-key',
+      name: 'color/red-veil',
+      resolveForConsumer: vi.fn(() => ({
+        resolvedType: 'COLOR',
+        value: {
+          color: { a: 0.5, b: 0, g: 0, r: 1 },
+          opacity: 0.5,
+        },
+      })),
+      scopes: ['ALL_FILLS'],
+    } as unknown as Variable;
+    const { selection } = await startPlugin({ variables: [composedVariable] });
+    const frame = createFrame('composed-frame', 'Composed frame', [], {
+      fills: [{ color: { b: 0, g: 0, r: 1 }, opacity: 0.25, type: 'SOLID' } as SolidPaint],
+    });
+    selection.push(frame);
+
+    utilityMocks.handlers.get('SCAN_DESIGN_HEALTH')?.({ scanId: 'composed-scan' });
+
+    await vi.waitFor(() => {
+      expect(emittedPayloads('SCAN_DESIGN_HEALTH_RESULT')).toHaveLength(1);
+    });
+
+    const result = emittedPayloads<{
+      scanResult: {
+        tokenAudit: {
+          issues: Array<{
+            bindingTarget: { field: string };
+            suggestion?: { variableId: string };
+          }>;
+        };
+      };
+    }>('SCAN_DESIGN_HEALTH_RESULT')[0];
+    const fillIssue = result.scanResult.tokenAudit.issues.find(
+      (issue) => issue.bindingTarget.field === 'fills',
+    );
+    expect(fillIssue?.suggestion?.variableId).toBe(composedVariable.id);
   });
 
   it('resolves a token at most once for each consuming node during one scan', async () => {
@@ -1775,6 +1859,150 @@ describe('Sync Tokens export', () => {
     });
     expect(parsed.color.ghost.$description).toBeUndefined();
   });
+
+  it('exports easing, timing, and composed color variables', async () => {
+    const motionCollection = {
+      id: 'motion',
+      name: 'Motion',
+      modes: [{ modeId: 'motion-default', name: 'Default' }],
+      defaultModeId: 'motion-default',
+      variableIds: [
+        'ease-standard',
+        'duration-fast',
+        'brand-veil',
+        'brand-veil-nested',
+        'veil-opacity',
+      ],
+    } as unknown as VariableCollection;
+    const easeStandard = {
+      id: 'ease-standard',
+      name: 'Ease/Standard',
+      resolvedType: 'EASING',
+      scopes: [],
+      valuesByMode: {
+        'motion-default': {
+          type: 'CUSTOM_CUBIC_BEZIER',
+          easingFunctionCubicBezier: { x1: 0.4, y1: 0, x2: 0.2, y2: 1 },
+        },
+      },
+      variableCollectionId: motionCollection.id,
+    } as unknown as Variable;
+    const durationFast = {
+      id: 'duration-fast',
+      name: 'Duration/Fast',
+      resolvedType: 'TIMING',
+      scopes: [],
+      valuesByMode: { 'motion-default': 0.3 },
+      variableCollectionId: motionCollection.id,
+    } as unknown as Variable;
+    const veilOpacity = {
+      id: 'veil-opacity',
+      name: 'Opacity/Veil',
+      resolvedType: 'FLOAT',
+      scopes: ['COLOR_OPACITY'],
+      valuesByMode: { 'motion-default': 0.5 },
+      variableCollectionId: motionCollection.id,
+    } as unknown as Variable;
+    const brandVeil = {
+      id: 'brand-veil',
+      name: 'Color/Brand-Veil',
+      resolvedType: 'COLOR',
+      scopes: ['ALL_FILLS'],
+      valuesByMode: {
+        'motion-default': {
+          color: { r: 0.1, g: 0.2, b: 0.9 },
+          opacity: { type: 'VARIABLE_ALIAS', id: 'veil-opacity' },
+        },
+      },
+      variableCollectionId: motionCollection.id,
+    } as unknown as Variable;
+    const brandVeilNested = {
+      id: 'brand-veil-nested',
+      name: 'Color/Brand-Veil-Nested',
+      resolvedType: 'COLOR',
+      scopes: ['ALL_FILLS'],
+      valuesByMode: {
+        'motion-default': {
+          color: { type: 'VARIABLE_ALIAS', id: 'brand-veil' },
+          opacity: 1,
+        },
+      },
+      variableCollectionId: motionCollection.id,
+    } as unknown as Variable;
+
+    await startPlugin({
+      variableCollections: [motionCollection],
+      variables: [easeStandard, durationFast, veilOpacity, brandVeil, brandVeilNested],
+    });
+
+    const options: ExportOptions = {
+      colorFormat: 'hex',
+      convertPxToRem: true,
+      modesByCollection: { motion: ['motion-default'] },
+      nameStyle: 'lower-hyphen',
+      rootFontSize: 16,
+    };
+    utilityMocks.handlers.get('EXPORT_TOKENS')?.({
+      collectionIds: ['motion'],
+      operationId: 'export-motion',
+      options,
+    });
+
+    await vi.waitFor(() => expect(emittedPayloads('EXPORT_TOKENS_RESULT')).toHaveLength(1));
+    const result = emittedPayloads<
+      Parameters<ExportTokensResultHandler['handler']>[0]
+    >('EXPORT_TOKENS_RESULT')[0];
+    expect(result.ok).toBe(true);
+    const css = result.files?.[0]?.css ?? '';
+    expect(css).toContain('--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);');
+    expect(css).toContain('--duration-fast: 300ms;');
+    expect(css).toContain('--color-brand-veil: #1a33e680;');
+    expect(css).toContain('--color-brand-veil-nested: #1a33e680;');
+  });
+
+  it('normalizes Display P3 variable colors to sRGB before export', async () => {
+    const p3Collection = {
+      id: 'p3',
+      name: 'P3 Colors',
+      modes: [{ modeId: 'p3-default', name: 'Default' }],
+      defaultModeId: 'p3-default',
+      variableIds: ['p3-warm'],
+    } as unknown as VariableCollection;
+    const p3Warm = {
+      id: 'p3-warm',
+      name: 'Color/Warm',
+      resolvedType: 'COLOR',
+      scopes: ['ALL_FILLS'],
+      valuesByMode: { 'p3-default': { r: 0.9, g: 0.4, b: 0.2 } },
+      variableCollectionId: p3Collection.id,
+    } as unknown as Variable;
+
+    await startPlugin({
+      documentColorProfile: 'DISPLAY_P3',
+      variableCollections: [p3Collection],
+      variables: [p3Warm],
+    });
+
+    const options: ExportOptions = {
+      colorFormat: 'hex',
+      convertPxToRem: true,
+      modesByCollection: { p3: ['p3-default'] },
+      nameStyle: 'lower-hyphen',
+      rootFontSize: 16,
+    };
+    utilityMocks.handlers.get('EXPORT_TOKENS')?.({
+      collectionIds: ['p3'],
+      operationId: 'export-p3',
+      options,
+    });
+
+    await vi.waitFor(() => expect(emittedPayloads('EXPORT_TOKENS_RESULT')).toHaveLength(1));
+    const result = emittedPayloads<
+      Parameters<ExportTokensResultHandler['handler']>[0]
+    >('EXPORT_TOKENS_RESULT')[0];
+    expect(result.ok).toBe(true);
+    expect(result.files?.[0]?.css).toContain('--color-warm: #f85b1a;');
+  });
 });
 
 describe('selection synchronization', () => {
@@ -1840,7 +2068,7 @@ describe('selection synchronization', () => {
     figmaEvents.get('selectionchange')?.();
 
     await vi.waitFor(() => {
-      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('INSPECT_CODE_STATE');
+      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('CANVAS_TARGET_STATE');
       expect(payloads.length).toBeGreaterThan(0);
       expect(payloads[payloads.length - 1]?.suppressDesignHealthRescan).toBe(true);
     });
@@ -1855,7 +2083,7 @@ describe('selection synchronization', () => {
     await flushPromises();
     figmaEvents.get('selectionchange')?.();
     await vi.waitFor(() => {
-      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('INSPECT_CODE_STATE');
+      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('CANVAS_TARGET_STATE');
       expect(payloads[payloads.length - 1]?.suppressDesignHealthRescan).toBe(true);
     });
 
@@ -1865,7 +2093,7 @@ describe('selection synchronization', () => {
     figmaEvents.get('selectionchange')?.();
 
     await vi.waitFor(() => {
-      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('INSPECT_CODE_STATE');
+      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('CANVAS_TARGET_STATE');
       expect(payloads.length).toBeGreaterThan(1);
       expect(payloads[payloads.length - 1]?.suppressDesignHealthRescan).toBeUndefined();
     });
@@ -1882,7 +2110,7 @@ describe('selection synchronization', () => {
     figmaEvents.get('selectionchange')?.();
 
     await vi.waitFor(() => {
-      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('INSPECT_CODE_STATE');
+      const payloads = emittedPayloads<{ suppressDesignHealthRescan?: boolean }>('CANVAS_TARGET_STATE');
       expect(payloads.length).toBeGreaterThan(0);
       expect(payloads[payloads.length - 1]?.suppressDesignHealthRescan).toBeUndefined();
     });
@@ -1902,9 +2130,12 @@ describe('selection synchronization', () => {
     figmaEvents.get('selectionchange')?.();
 
     await vi.waitFor(() => {
-      const payloads = emittedPayloads<{ status: string; suppressDesignHealthRescan?: boolean }>('INSPECT_CODE_STATE');
+      const payloads = emittedPayloads<{
+        state: { status: string };
+        suppressDesignHealthRescan?: boolean;
+      }>('CANVAS_TARGET_STATE');
       expect(payloads[payloads.length - 1]).toMatchObject({
-        status: 'invalid-selection',
+        state: { status: 'empty' },
         suppressDesignHealthRescan: true,
       });
     });
@@ -1929,10 +2160,6 @@ describe('selection synchronization', () => {
         status: 'empty',
         message,
       }]);
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toEqual([{
-        status: 'invalid-selection',
-        message,
-      }]);
     });
   });
 
@@ -1953,10 +2180,6 @@ describe('selection synchronization', () => {
     await vi.waitFor(() => {
       expect(emittedPayloads<UiTargetState>('SELECTION_STATE')).toEqual([{
         status: 'empty',
-        message,
-      }]);
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toEqual([{
-        status: 'invalid-selection',
         message,
       }]);
     });
@@ -2399,28 +2622,6 @@ describe('Storybook generation orchestration', () => {
     await vi.waitFor(() => expect(emittedPayloads('GENERATE_STORIES_RESULT')).toHaveLength(2));
     expect(emittedPayloads<{ code: string; ok: boolean }>('GENERATE_STORIES_RESULT')[1])
       .toEqual(expect.objectContaining({ code: expect.stringContaining('export const Size1'), ok: true }));
-  });
-});
-
-describe('Code Connect generation orchestration', () => {
-  it('returns a downloadable file built from the saved production usage', async () => {
-    const { nodesById } = await startPlugin();
-    const component = createComponent('code-connect-button', 'Button', {
-      sharedPluginData: JSON.stringify({
-        childrenMode: 'none',
-        componentName: 'Button',
-        importPath: '@acme/ui',
-        schemaVersion: CURRENT_SCHEMA_VERSION,
-      } satisfies ConnectionMetadata),
-    });
-    nodesById.set(component.id, component);
-    utilityMocks.handlers.get('GENERATE_CODE_CONNECT')?.({ targetToken: component.id });
-    await vi.waitFor(() => expect(emittedPayloads('GENERATE_CODE_CONNECT_RESULT')).toHaveLength(1));
-    expect(emittedPayloads('GENERATE_CODE_CONNECT_RESULT')[0]).toEqual(expect.objectContaining({
-      code: expect.stringContaining('figma.connect(Button'),
-      fileName: 'Button.figma.tsx',
-      ok: true,
-    }));
   });
 });
 
@@ -3054,7 +3255,7 @@ describe('persisted metadata reads', () => {
     ]));
   });
 
-  it('emits structured inspect references and keeps native codegen references plaintext', async () => {
+  it('keeps native codegen references plaintext', async () => {
     const metadata: ConnectionMetadata = {
       schemaVersion: CURRENT_SCHEMA_VERSION,
       childrenMode: 'none',
@@ -3072,22 +3273,6 @@ describe('persisted metadata reads', () => {
     selection.push(component);
 
     utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          output: expect.objectContaining({
-            references: {
-              sourcePath: metadata.sourcePath,
-              sourceUrl: metadata.sourceUrl,
-              storybookUrl: metadata.storybookUrl,
-              updatedAt: metadata.updatedAt,
-            },
-          }),
-          status: 'connected',
-        }),
-      );
-    });
 
     const blocks = await codegenEvents.get('generate')?.({ node: component });
     const references = blocks?.find((block) => block.title === 'References');
@@ -3117,20 +3302,6 @@ describe('persisted metadata reads', () => {
     selection.push(component);
 
     utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          output: expect.objectContaining({
-            references: expect.objectContaining({
-              sourceUrl: metadata.sourceUrl,
-              storybookUrl: metadata.storybookUrl,
-            }),
-          }),
-          status: 'connected',
-        }),
-      );
-    });
 
     const blocks = await codegenEvents.get('generate')?.({ node: component });
     expect(blocks?.[0]).toMatchObject({
@@ -3245,13 +3416,6 @@ describe('persisted metadata reads', () => {
           status: 'ready',
         }),
       );
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          connectionIssue: expect.objectContaining({ reason: 'future-schema-version' }),
-          message: expect.stringMatching(/newer.*update the plugin/i),
-          status: 'connection-issue',
-        }),
-      );
     });
 
     const blocks = await codegenEvents.get('generate')?.({ node: component });
@@ -3264,170 +3428,127 @@ describe('persisted metadata reads', () => {
   });
 });
 
-describe('Dev Mode inspection codegen', () => {
-  it('generates a not-connected message, Layout, and Style for an unconnected component', async () => {
-    const { codegenEvents, selection } = await startPlugin();
-    const component = createComponent('c-unconnected-card', 'Account card');
-    Object.assign(component, {
-      children: [],
-      getCSSAsync: vi.fn(() => Promise.resolve({
-        display: 'flex',
-        'flex-direction': 'column',
-        'background-color': 'var(--color-surface)',
-      })),
-      itemSpacing: 0,
-      layoutMode: 'VERTICAL',
-      paddingBottom: 0,
-      paddingLeft: 0,
-      paddingRight: 0,
-      paddingTop: 0,
+describe('Dev Mode codegen', () => {
+  const connectedMetadata: ConnectionMetadata = {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    childrenMode: 'none',
+    componentName: 'Button',
+    importPath: '@tashilcar/ui',
+    sourcePath: 'src/Button.tsx',
+    storybookUrl: 'https://storybook.example/Button',
+  };
+
+  it('generates connected-component code and references without CSS blocks', async () => {
+    const { codegenEvents } = await startPlugin();
+    const component = createComponent('c-connected-button', 'Button', {
+      sharedPluginData: JSON.stringify(connectedMetadata),
     });
 
     const blocks = await codegenEvents.get('generate')?.({ node: component });
+    const titles = blocks?.map((block) => block.title) ?? [];
 
-    expect(blocks?.find((block) => block.title === "⚠️ This component isn't connected to code.")).toMatchObject({
-      language: 'PLAINTEXT',
-      code: '💬 Ask the Design System Owner',
-    });
-    expect(blocks?.find((block) => block.title === 'Layout')?.code).toBe(
-      'display: flex;\nflex-direction: column;',
-    );
-    expect(blocks?.find((block) => block.title === 'Style')?.code).toBe(
-      'background-color: var(--color-surface);',
-    );
-
-    selection.push(component);
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          inspection: expect.objectContaining({
-            css: {
-              layout: expect.arrayContaining([
-                { property: 'display', value: 'flex' },
-              ]),
-              style: expect.arrayContaining([
-                {
-                  property: 'background-color',
-                  value: 'var(--color-surface)',
-                },
-              ]),
-            },
-          }),
-          layout: expect.objectContaining({
-            componentName: 'AccountCard',
-            tsx: expect.stringContaining('export function AccountCard()'),
-          }),
-          status: 'layout',
-        }),
-      );
-    });
+    expect(titles).toContain('Generated Code');
+    expect(titles).toContain('References');
+    expect(titles).not.toContain('Layout');
+    expect(titles).not.toContain('Style');
+    expect(blocks?.find((block) => block.title === 'Generated Code')?.language)
+      .toBe('TYPESCRIPT');
   });
 
-  it('generates a not-connected message and CSS when the unconnected selection is an instance', async () => {
+  it('warns for an unconnected component without CSS blocks', async () => {
+    const { codegenEvents } = await startPlugin();
+    const component = createComponent('c-unconnected-card', 'Account card');
+
+    const blocks = await codegenEvents.get('generate')?.({ node: component });
+    const titles = blocks?.map((block) => block.title) ?? [];
+
+    expect(titles).toContain("⚠️ This component isn't connected to code.");
+    expect(titles).not.toContain('Layout');
+    expect(titles).not.toContain('Style');
+  });
+
+  it('generates TSX for a frame and no CSS blocks', async () => {
+    const { codegenEvents } = await startPlugin();
+    const frame = createFrame('f-codegen-frame', 'Codegen frame', [], {
+      css: { display: 'flex', gap: '12px' },
+      layoutMode: 'VERTICAL',
+    });
+
+    const blocks = await codegenEvents.get('generate')?.({ node: frame });
+    const titles = blocks?.map((block) => block.title) ?? [];
+
+    expect(titles).toEqual(['Generated Code']);
+    expect(blocks?.[0]?.language).toBe('TYPESCRIPT');
+  });
+
+  it('returns raw content for a text layer only', async () => {
+    const { codegenEvents } = await startPlugin();
+    const text = {
+      characters: 'Add a payment method',
+      id: 't-codegen-text',
+      name: 'Caption',
+      parent: { type: 'PAGE' },
+      type: 'TEXT',
+    } as unknown as SceneNode;
+
+    const blocks = await codegenEvents.get('generate')?.({ node: text });
+
+    expect(blocks?.map((block) => block.title)).toEqual(['Content']);
+    expect(blocks?.[0]?.code).toBe('Add a payment method');
+  });
+
+  it('returns a note for a primitive with no generated code', async () => {
+    const { codegenEvents } = await startPlugin();
+    const vector = {
+      id: 'v-codegen-vector',
+      name: 'Vector',
+      parent: { type: 'PAGE' },
+      type: 'VECTOR',
+    } as unknown as SceneNode;
+
+    const blocks = await codegenEvents.get('generate')?.({ node: vector });
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks?.[0]?.title).toBe('Generated Code');
+    expect(blocks?.[0]?.code).toContain('No generated code is available');
+    expect(blocks?.[0]?.language).toBe('PLAINTEXT');
+  });
+
+  it('combines selected connected components without CSS blocks', async () => {
     const { codegenEvents, selection } = await startPlugin();
-    const mainComponent = createComponent('c-unconnected-banner', 'Banner');
-    const instance = createInstance(
-      'i-unconnected-banner',
-      Promise.resolve(mainComponent),
-    );
-    Object.assign(instance, {
-      children: [],
-      getCSSAsync: vi.fn(() => Promise.resolve({
-        display: 'flex',
-        'border-radius': '8px',
-      })),
-      itemSpacing: 0,
-      layoutMode: 'HORIZONTAL',
-      name: 'Promo banner',
-      paddingBottom: 0,
-      paddingLeft: 0,
-      paddingRight: 0,
-      paddingTop: 0,
-      parent: {
-        parent: { type: 'PAGE' },
-        type: 'FRAME',
-      },
+    const button = createComponent('c-multi-button', 'Button', {
+      sharedPluginData: JSON.stringify(connectedMetadata),
     });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: instance });
-
-    expect(blocks?.find((block) => block.title === "⚠️ This component isn't connected to code.")).toBeDefined();
-    expect(blocks?.find((block) => block.title === 'Layout')?.code)
-      .toBe('display: flex;');
-    expect(blocks?.find((block) => block.title === 'Style')?.code)
-      .toBe('border-radius: 8px;');
-
-    selection.push(instance);
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          inspection: expect.objectContaining({
-            diagnostics: expect.arrayContaining([
-              expect.objectContaining({
-                reason: 'unconnected-instance',
-              }),
-            ]),
-          }),
-          layout: expect.objectContaining({
-            componentName: 'PromoBanner',
-            tsx: expect.stringContaining('export function PromoBanner()'),
-          }),
-          showUnconnectedComponents: true,
-          status: 'layout',
-        }),
-      );
+    const card = createComponent('c-multi-card', 'Card', {
+      sharedPluginData: JSON.stringify({ ...connectedMetadata, componentName: 'Card' }),
     });
+    selection.push(button, card as unknown as SceneNode);
+
+    const blocks = await codegenEvents.get('generate')?.({ node: button });
+    const titles = blocks?.map((block) => block.title) ?? [];
+
+    expect(titles[0]).toContain('Selected components');
+    expect(titles).not.toContain('Layout');
+    expect(titles).not.toContain('Style');
+    expect(blocks?.[0]?.language).toBe('TYPESCRIPT');
   });
 
-  it('generates full React without a badge for a selection inside a main component', async () => {
-    const { selection } = await startPlugin();
-    const mainComponent = createComponent('c-main-banner', 'Banner');
-    const iconComponent = createComponent('c-main-banner-icon', 'Banner icon');
-    const nestedInstance = createInstance(
-      'i-main-banner-icon',
-      Promise.resolve(iconComponent),
-    );
-    Object.assign(nestedInstance, {
-      children: [],
-      getCSSAsync: vi.fn(() => Promise.resolve({
-        display: 'flex',
-        padding: 'spacing.6',
-      })),
-      itemSpacing: 0,
-      layoutMode: 'HORIZONTAL',
-      name: 'Banner icon',
-      paddingBottom: 0,
-      paddingLeft: 0,
-      paddingRight: 0,
-      paddingTop: 0,
-      parent: mainComponent,
-    });
+  it('emits only the size tip for a frame over the node limit', async () => {
+    const { codegenEvents } = await startPlugin();
+    const children = Array.from({ length: 151 }, (_, index) =>
+      createFrame(`f-large-${index}`, `Child ${index}`, []));
+    const frame = createFrame('f-large-root', 'Large frame', children);
 
-    selection.push(nestedInstance);
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
+    const blocks = await codegenEvents.get('generate')?.({ node: frame });
 
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          layout: expect.objectContaining({
-            componentName: 'BannerIcon',
-            tsx: expect.stringContaining('export function BannerIcon()'),
-          }),
-          status: 'layout',
-        }),
-      );
-    });
-
-    const layoutState = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')
-      .find((state) => state.status === 'layout');
-    expect(layoutState).not.toHaveProperty('showUnconnectedComponents');
+    expect(blocks).toHaveLength(1);
+    expect(blocks?.[0]?.title).toBe('Generated Code');
+    expect(blocks?.[0]?.code).toContain('too many layers');
+    expect(blocks?.some((block) => block.title === 'Layout')).toBe(false);
   });
 
-  it('shows typed variant logic when a main variant component is selected', async () => {
-    const { codegenEvents, selection } = await startPlugin();
+  it('shows typed variant logic for an unconnected component set without CSS', async () => {
+    const { codegenEvents } = await startPlugin();
     const variants: ComponentNode[] = [];
     const componentSet = {
       children: variants,
@@ -3459,20 +3580,6 @@ describe('Dev Mode inspection codegen', () => {
     );
     const secondaryVariant = createComponent('button-small-secondary', 'Small, Secondary');
     Object.assign(selectedVariant, {
-      children: [],
-      getCSSAsync: vi.fn(() => Promise.resolve({
-        display: 'inline-flex',
-        gap: 'spacing.0',
-        padding: 'spacing.6 spacing.12',
-        'border-radius': 'radius.4',
-        background: 'colors.bg.primary.default',
-      })),
-      itemSpacing: 0,
-      layoutMode: 'HORIZONTAL',
-      paddingBottom: 0,
-      paddingLeft: 0,
-      paddingRight: 0,
-      paddingTop: 0,
       parent: componentSet,
       variantProperties: { Size: 'Large', Style: 'Primary' },
     });
@@ -3484,465 +3591,15 @@ describe('Dev Mode inspection codegen', () => {
     Object.assign(componentSet, { defaultVariant: secondaryVariant });
 
     const blocks = await codegenEvents.get('generate')?.({ node: selectedVariant });
-    const notConnected = blocks?.find((block) => block.title === "⚠️ This component isn't connected to code.");
     const logic = blocks?.find((block) => block.title === 'Variant logic');
 
-    expect(notConnected).toBeDefined();
+    expect(blocks?.find((block) => block.title === "⚠️ This component isn't connected to code."))
+      .toBeDefined();
     expect(logic).toMatchObject({ language: 'TYPESCRIPT' });
     expect(logic?.code).toContain('export type ButtonVariantProps');
-    expect(logic?.code).toContain('size?: "Small" | "Large";');
-    expect(logic?.code).toContain('style?: "Primary" | "Secondary";');
-    expect(logic?.code).toContain('size: "Large"');
-    expect(logic?.code).toContain('style: "Primary"');
-    expect(logic?.code).toContain('export function resolveButtonVariant');
-
-    selection.push(selectedVariant);
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          status: 'layout',
-          layout: expect.objectContaining({
-            componentName: 'Button',
-            nodeName: 'Button',
-          }),
-          variantLogic: expect.objectContaining({
-            axisCount: 2,
-            combinationCount: 2,
-            code: expect.stringContaining('resolveButtonVariant'),
-          }),
-        }),
-      );
-    });
-    const layoutState = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')
-      .find((state) => state.status === 'layout');
-    expect(layoutState).not.toHaveProperty('connectionStatus');
-  });
-
-  it('returns the same generated TSX through Dev Mode and Inspect Code', async () => {
-    const metadata: ConnectionMetadata = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      childrenMode: 'none',
-      componentName: 'Button',
-      importPath: '@tashilcar/ui',
-    };
-    const { codegenEvents, selection } = await startPlugin();
-    const button = createComponent('c-parity-button', 'Button', {
-      sharedPluginData: JSON.stringify(metadata),
-    });
-    const frame = createFrame('f-parity', 'Parity layout', [
-      createInstance('i-parity-button', Promise.resolve(button)),
-    ], {
-      layoutMode: 'VERTICAL',
-      itemSpacing: 12,
-      css: { display: 'flex', gap: '12px' },
-    });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: frame });
-    const devModeTsx = blocks?.find((block) => block.title === 'Generated Code')?.code;
-
-    selection.push(frame);
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE'))
-        .toContainEqual(expect.objectContaining({ status: 'layout' }));
-    });
-    const inspectState = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')
-      .find((state) => state.status === 'layout') as Extract<
-        InspectCodeState,
-        { status: 'layout' }
-      >;
-
-    expect(devModeTsx).toBe(inspectState.layout.tsx);
-  });
-
-  it('returns Frame TSX, Layout, and Style CSS blocks for a frame selection', async () => {
-    const metadata: ConnectionMetadata = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      childrenMode: 'none',
-      componentName: 'Button',
-      importPath: '@tashilcar/ui',
-    };
-    const { codegenEvents } = await startPlugin();
-    const button = createComponent('c-button', 'Button', {
-      sharedPluginData: JSON.stringify(metadata),
-    });
-    const frame = createFrame('f-root', 'Payment form', [
-      createInstance('i-button', Promise.resolve(button)),
-    ], {
-      layoutMode: 'VERTICAL',
-      itemSpacing: 16,
-      css: {
-        display: 'flex',
-        'flex-direction': 'column',
-        gap: 'var(--spacer-3, 1rem)',
-        'border-bottom': '1px solid var(--color-border)',
-      },
-    });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: frame });
-
-    const layout = blocks?.find((b) => b.title === 'Layout');
-    const style = blocks?.find((b) => b.title === 'Style');
-    const react = blocks?.find((b) => b.title === 'Generated Code');
-    expect(react).toMatchObject({ language: 'TYPESCRIPT' });
-    expect(react?.code).toContain('export function PaymentForm()');
-    expect(react?.code).toContain('import styled from "styled-components";');
-    expect(react?.code).toContain('<Button');
-    expect(react?.code).toContain('const PaymentFormRoot = styled.div`');
-    expect(react?.code).toContain('gap: var(--spacer-3, 1rem);');
-    expect(blocks?.some((b) => b.title.endsWith('.module.css'))).toBe(false);
-    expect(layout).toMatchObject({ language: 'CSS' });
-    expect(layout?.code).toBe(
-      'display: flex;\nflex-direction: column;\ngap: var(--spacer-3, 1rem);',
-    );
-    expect(style).toMatchObject({ language: 'CSS' });
-    expect(style?.code).toBe('border-bottom: 1px solid var(--color-border);');
-    expect(blocks?.some((b) => b.title === 'Connected components')).toBe(false);
-  });
-
-  it('extracts raw content for a text layer', async () => {
-    const { codegenEvents } = await startPlugin();
-    const textNode = {
-      id: 't1',
-      name: 'Headline',
-      type: 'TEXT',
-      characters: 'Welcome to Tashil',
-      parent: { type: 'PAGE' },
-      getCSSAsync: vi.fn(() => Promise.resolve({
-        color: '#111111',
-        'font-size': '24px',
-      })),
-    } as unknown as SceneNode;
-
-    const blocks = await codegenEvents.get('generate')?.({ node: textNode });
-    expect(blocks?.find((b) => b.title === 'Content')).toMatchObject({
-      code: 'Welcome to Tashil',
-      language: 'PLAINTEXT',
-    });
-    expect(blocks?.find((b) => b.title === 'Style')?.code).toBe('color: #111111;\nfont-size: 24px;');
-  });
-
-  it('combines selected connected instances in order and reports unsupported selections', async () => {
-    const metadata: ConnectionMetadata = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      childrenMode: 'none',
-      componentName: 'Button',
-      importPath: '@tashilcar/ui',
-    };
-    const { codegenEvents, selection } = await startPlugin();
-    const button = createComponent('multi-button', 'Button', { sharedPluginData: JSON.stringify(metadata) });
-    const first = createInstance('first-button', Promise.resolve(button));
-    const unsupported = createFrame('unsupported-frame', 'Loose frame', []);
-    const second = createInstance('second-button', Promise.resolve(button));
-    selection.push(first, unsupported, second);
-
-    const blocks = await codegenEvents.get('generate')?.({ node: first });
-    expect(blocks?.[0].title).toBe('Selected components (2)');
-    expect(blocks?.[0].code.match(/import \{ Button \}/g)).toHaveLength(1);
-    expect(blocks?.[0].code.indexOf('//./ first-button')).toBeLessThan(
-      blocks?.[0].code.indexOf('//./ second-button') ?? 0,
-    );
-    expect(blocks?.find(({ title }) => title === 'Selection notes')?.code)
-      .toContain('Loose frame: unsupported selection.');
-  });
-
-  it('bounds combined Dev Mode output at 50 selected layers', async () => {
-    const { codegenEvents, selection } = await startPlugin();
-    const layers = Array.from({ length: 51 }, (_, index) => createFrame(`frame-${index}`, `Frame ${index}`, []));
-    selection.push(...layers);
-    const blocks = await codegenEvents.get('generate')?.({ node: layers[0] });
-    expect(blocks).toEqual([expect.objectContaining({
-      code: 'Select no more than 50 layers for combined output.',
-      language: 'PLAINTEXT',
-    })]);
-  });
-
-  it('omits the Style block when the node has no style declarations', async () => {
-    const { codegenEvents } = await startPlugin();
-    const frame = createFrame('f-plain', 'Plain', [], {
-      css: { display: 'flex', 'flex-direction': 'row' },
-    });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: frame });
-
-    expect(blocks?.some((b) => b.title === 'Style')).toBe(false);
-    expect(blocks?.find((b) => b.title === 'Layout')?.code).toBe(
-      'display: flex;\nflex-direction: row;',
-    );
-  });
-
-  it('generates Connected Component blocks including usage, references, layout, and style', async () => {
-    const metadata: ConnectionMetadata = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      childrenMode: 'none',
-      componentName: 'Button',
-      importPath: 'tashil-ui',
-      storybookUrl: 'https://storybook.example.com/?path=/story/button',
-    };
-    const { codegenEvents } = await startPlugin();
-    const component = createComponent('c-button', 'Button', {
-      sharedPluginData: JSON.stringify(metadata),
-    });
-    Object.assign(component, {
-      getCSSAsync: vi.fn(() => Promise.resolve({ display: 'inline-flex', padding: '8px 16px' })),
-    });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: component });
-
-    expect(blocks).toEqual(expect.arrayContaining([
-      expect.objectContaining({
-        title: 'Generated Code',
-        code: expect.stringContaining('<Button'),
-        language: 'TYPESCRIPT',
-      }),
-      expect.objectContaining({
-        title: 'References',
-        language: 'PLAINTEXT',
-      }),
-      expect.objectContaining({
-        title: 'Layout',
-        language: 'CSS',
-      }),
-    ]));
-  });
-
-  it('inspects any node type — a vector gets its CSS, not a rejection', async () => {
-    const { codegenEvents } = await startPlugin();
-    const vector = {
-      id: 'v1',
-      name: 'Divider',
-      type: 'VECTOR',
-      parent: { type: 'PAGE' },
-      getCSSAsync: vi.fn(() => Promise.resolve({ width: '120px', fill: 'var(--color-border)' })),
-    } as unknown as SceneNode;
-
-    const blocks = await codegenEvents.get('generate')?.({ node: vector });
-
-    expect(blocks?.find((b) => b.title === 'Layout')?.code).toBe('width: 120px;');
-    expect(blocks?.find((b) => b.title === 'Style')?.code).toBe('fill: var(--color-border);');
-  });
-
-  it('generates a non-auto-layout frame without an unsupported positioning warning', async () => {
-    const { codegenEvents } = await startPlugin();
-    const noneFrame = createFrame('f-none', 'Absolute frame', [], {
-      layoutMode: 'NONE',
-      css: { width: '320px', height: '200px' },
-    });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: noneFrame });
-
-    expect(blocks?.find((b) => b.title === 'Layout')?.code).toBe('width: 320px;\nheight: 200px;');
-    expect(blocks?.find((b) => b.title === 'Generated Code')?.code)
-      .toContain('export function AbsoluteFrame()');
-  });
-
-  it('skips heavy React generation and emits a tip when a frame has more than 150 layers', async () => {
-    const { codegenEvents } = await startPlugin();
-    const children = Array.from({ length: 151 }, (_, index) =>
-      createFrame(`child-${index}`, `Child ${index}`, [], {
-        css: { display: 'block' },
-      }),
-    );
-    const largeFrame = createFrame('f-large', 'Full Dashboard Screen', children, {
-      css: {
-        display: 'flex',
-        'flex-direction': 'column',
-        'background-color': '#f8f9fa',
-      },
-    });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: largeFrame });
-
-    const generatedCode = blocks?.find((b) => b.title === 'Generated Code');
-    expect(generatedCode).toMatchObject({
-      language: 'PLAINTEXT',
-      code: expect.stringContaining('⚠️ This frame contains too many layers for full React generation.'),
-    });
-    expect(generatedCode?.code).toContain('💡 Tip: Select a specific section');
-    expect(blocks?.find((b) => b.title === 'Layout')?.code).toBe('display: flex;\nflex-direction: column;');
-    expect(blocks?.find((b) => b.title === 'Style')?.code).toBe('background-color: #f8f9fa;');
-  });
-
-  it('emits an Effect style comment before box-shadow when effectStyleId is set', async () => {
-    const { codegenEvents } = await startPlugin({
-      effectStyles: [
-        { id: 'S:elevation-md', name: 'Elevation / Shadow-MD' } as EffectStyle,
-      ],
-    });
-    const shadowFrame = createFrame('f-shadow', 'Shadow Frame', [], {
-      effectStyleId: 'S:elevation-md',
-      css: {
-        width: '320px',
-        height: '200px',
-        'box-shadow': '0px 4px 6px -1px rgba(0, 0, 0, 0.1)',
-      },
-    });
-
-    const blocks = await codegenEvents.get('generate')?.({ node: shadowFrame });
-
-    const styleBlock = blocks?.find((b) => b.title === 'Style');
-    expect(styleBlock?.code).toContain('/* elevation_shadow_md */\nbox-shadow: 0px 4px 6px -1px rgba(0, 0, 0, 0.1);');
-  });
-});
-
-describe('Inspect Code inspection state', () => {
-  it('emits a complete React layout with connected components for a frame', async () => {
-    const metadata: ConnectionMetadata = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      childrenMode: 'none',
-      componentName: 'Button',
-      importPath: '@tashilcar/ui',
-    };
-    const { selection } = await startPlugin();
-    const button = createComponent('c-button', 'Button', {
-      sharedPluginData: JSON.stringify(metadata),
-    });
-    const frame = createFrame('f-root', 'Payment form', [
-      createInstance('i-button', Promise.resolve(button)),
-    ], {
-      layoutMode: 'VERTICAL',
-      itemSpacing: 16,
-      css: { display: 'flex', 'border-bottom': '1px solid var(--color-border)' },
-    });
-    selection.push(frame);
-
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(() => {
-      const states = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE');
-      expect(states).toContainEqual(
-        expect.objectContaining({ status: 'layout' }),
-      );
-    });
-
-    const state = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')
-      .find((s) => s.status === 'layout') as Extract<InspectCodeState, { status: 'layout' }>;
-    expect(state.layout.nodeName).toBe('Payment form');
-    expect(state.layout.nodeType).toBe('FRAME');
-    expect(state.layout.componentName).toBe('PaymentForm');
-    expect(state.layout.componentCount).toBe(1);
-    expect(state.layout.tsx).toContain('export function PaymentForm()');
-    expect(state.layout.tsx).toContain('<Button');
-    expect(state.layout.tsx).toContain('const PaymentFormRoot = styled.div`');
-    expect(state.layout.tsx).toContain('gap: 16px;');
-    expect(state.showUnconnectedComponents).toBe(true);
-  });
-
-  it('does not mark a generated layer inside a main component as unconnected', async () => {
-    const { selection } = await startPlugin();
-    const mainComponent = createComponent('c-card', 'Card');
-    const contentFrame = createFrame('f-card-content', 'Card content', [], {
-      css: { display: 'flex' },
-    });
-    Object.assign(contentFrame, { parent: mainComponent });
-    Object.assign(mainComponent, { children: [contentFrame] });
-    selection.push(contentFrame);
-
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(() => {
-      expect(emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')).toContainEqual(
-        expect.objectContaining({
-          layout: expect.objectContaining({
-            nodeName: 'Card content',
-            tsx: expect.stringContaining('export function CardContent()'),
-          }),
-          status: 'layout',
-        }),
-      );
-    });
-
-    const state = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')
-      .find((item) =>
-        item.status === 'layout' && item.layout.nodeName === 'Card content');
-    expect(state).not.toHaveProperty('showUnconnectedComponents');
-  });
-
-  it('keeps a connected component emitting { status: connected, output }', async () => {
-    const metadata: ConnectionMetadata = {
-      schemaVersion: CURRENT_SCHEMA_VERSION,
-      childrenMode: 'none',
-      componentName: 'Button',
-      importPath: 'tashil-ui',
-    };
-    const { selection } = await startPlugin();
-    const component = createComponent('c-button', 'Button', {
-      sharedPluginData: JSON.stringify(metadata),
-    });
-    selection.push(component);
-
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(() => {
-      const states = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE');
-      expect(states).toContainEqual(
-        expect.objectContaining({
-          status: 'connected',
-          output: expect.objectContaining({ code: expect.stringContaining('<Button') }),
-        }),
-      );
-    });
-  });
-
-  it('discards a stale React layout when the selection changes mid-generation', async () => {
-    const { selection } = await startPlugin();
-    const slowMainComponent = createDeferred<ComponentNode | null>();
-    const slowFrame = createFrame('f-slow', 'Slow frame', [
-      createInstance('i-slow', slowMainComponent.promise),
-    ]);
-    const fastFrame = createFrame('f-fast', 'Fast frame', [], {
-      css: { display: 'flex' },
-    });
-
-    // Start resolving a connected descendant, then switch selection before its
-    // main component resolves. The stale tree must never be published.
-    selection.push(slowFrame);
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-    selection.length = 0;
-    selection.push(fastFrame);
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-    slowMainComponent.resolve(null);
-
-    await vi.waitFor(() => {
-      const states = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE');
-      expect(states).toContainEqual(
-        expect.objectContaining({
-          status: 'layout',
-          layout: expect.objectContaining({ nodeName: 'Fast frame' }),
-        }),
-      );
-    });
-
-    const layouts = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')
-      .filter((state) => state.status === 'layout') as Array<
-        Extract<InspectCodeState, { status: 'layout' }>
-      >;
-    expect(layouts.every((state) => state.layout.nodeName === 'Fast frame')).toBe(true);
-  });
-
-  it('emits an inspection state for any node type, including a vector', async () => {
-    const { selection } = await startPlugin();
-    const vector = {
-      id: 'v1',
-      name: 'Divider',
-      type: 'VECTOR',
-      parent: { type: 'PAGE' },
-      getCSSAsync: vi.fn(() => Promise.resolve({ width: '120px' })),
-    } as unknown as SceneNode;
-    selection.push(vector);
-
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(() => {
-      const states = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE');
-      expect(states).toContainEqual(
-        expect.objectContaining({
-          status: 'inspection',
-          inspection: expect.objectContaining({ nodeType: 'VECTOR' }),
-        }),
-      );
-    });
+    expect(logic?.code).toContain('resolveButtonVariant');
+    expect(blocks?.some((block) => block.title === 'Layout' || block.title === 'Style'))
+      .toBe(false);
   });
 });
 
@@ -4338,29 +3995,6 @@ describe('semantic connection generation', () => {
     expect(notesBlock?.code).toContain('ConfirmationDialog is deprecated. Use AlertDialog instead.');
     // The production code is still emitted in full.
     expect(blocks?.[0].code).toBe(APPROVED_DIALOG_CODE);
-  });
-
-  it('returns the identical semantic result through Inspect Code', async () => {
-    const { codegenEvents, selection } = await startPlugin();
-    const component = createSemanticDialogComponent();
-    selection.push(component);
-
-    utilityMocks.handlers.get('REFRESH_SELECTION')?.(undefined);
-
-    await vi.waitFor(async () => {
-      const connectedState = emittedPayloads<InspectCodeState>('INSPECT_CODE_STATE')
-        .find((state) => state.status === 'connected');
-      expect(connectedState).toBeDefined();
-
-      const devBlocks = await codegenEvents.get('generate')?.({ node: component });
-      const output = (connectedState as Extract<InspectCodeState, { status: 'connected' }>).output;
-
-      expect(output.code).toBe(devBlocks?.[0].code);
-      expect(output.code).toBe(APPROVED_DIALOG_CODE);
-      expect(output.diagnostics).toBeUndefined();
-      expect(output.runtimeRequirements).toBe('onConfirm: () => void');
-      expect(output.explanation).toContain('onConfirm (runtime) — Provided by application code.');
-    });
   });
 
   it('resolves nested text from the selected instance so overrides win', async () => {

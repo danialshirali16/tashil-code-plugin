@@ -1,7 +1,7 @@
 # Design Health — How It Works (Developer Guide)
 
 Status: Active  
-Last updated: 2026-09-21
+Last updated: 2026-12-13
 See also: [Section guide index](sections-index.md) · [Figma Editor Modes](section-editor-modes.md)
 
 Design Health provides frame-level design-token auditing, one-click token
@@ -67,9 +67,9 @@ User triggers Action:
 | File | Role |
 | --- | --- |
 | `src/design-health/types.ts` | **Pure domain model.** Zero `@figma/plugin-typings` imports. Defines `TokenPropertyIssue`, `TokenAuditSummary` (with `audited`), `TokenSuggestion`, `DeprecatedInstanceNotice`, `LibraryUpdateNotice`, and `DesignHealthScanResult` (with `nodesVisited`/`capReached`/`selectionCount`). |
-| `src/design-health/token-audit.ts` | **Pure token linting and ranking.** Compares raw layer values against available design tokens. Scores suggestions into High, Medium, and Low confidence based on inferred variable, exact value match, and property scope matching; when no token holds the value, falls back to nearest-value (scale step / shade distance / RGB-equal-alpha) and layer-name-affinity suggestions that are decision-only. `calculateTokenAuditSummary` reports `audited: false` (and 0% — never 100%) when nothing was scanned. |
+| `src/design-health/token-audit.ts` | **Pure token linting and ranking.** Compares raw layer values against available design tokens. Scores suggestions into High, Medium, and Low confidence based on inferred variable, exact value match, and property scope matching; when no token holds the value, falls back to nearest-value (scale step / shade distance / RGB-equal-alpha) and layer-name-affinity suggestions that are decision-only. Its candidate input mirrors Figma's resolved types, including `EASING`/`TIMING`; those normalize to `undefined` in the adapter, so they are never offered as candidates. `calculateTokenAuditSummary` reports `audited: false` (and 0% — never 100%) when nothing was scanned. |
 | `src/design-health/token-audit.test.ts` | Unit tests for pure token ranking, scope matching, confidence classification, and summary honesty. |
-| `src/main/design-health-adapter.ts` | **The Figma runtime adapter.** The only place in this feature that interacts with the Figma Plugin API: walks nodes defensively (instances stay atomic — no descent into non-root instance internals), reads bound and inferred variables, resolves token candidates once per audit into a value index and verifies each suggestion for its consuming node, applies variable bindings to exact field/paint targets, swaps update-available remote instances to their latest imported component, detaches deprecated instances (stamping each detached frame with a 3px red stroke), and commits undo steps. `focusNodeOnCanvas` selects the node and scrolls/zooms to it; the programmatic `selectionchange` it fires is consumed exactly once and never rescans. |
+| `src/main/design-health-adapter.ts` | **The Figma runtime adapter.** The only place in this feature that interacts with the Figma Plugin API: walks nodes defensively (instances stay atomic — no descent into non-root instance internals), reads bound and inferred variables, resolves token candidates once per audit into a value index and verifies each suggestion for its consuming node, normalizes audited paints and resolved variable colors to sRGB (`colorToHex`), applies variable bindings to exact field/paint targets, swaps update-available remote instances to their latest imported component, detaches deprecated instances (stamping each detached frame with a 3px red stroke), and commits undo steps. `focusNodeOnCanvas` selects the node and scrolls/zooms to it; the programmatic `selectionchange` it fires is consumed exactly once and never rescans. |
 | `src/views/DesignHealthView.tsx` | **Preact UI view.** Built from `@create-figma-plugin/ui` primitives (`main`/`h1` document structure, `SegmentedControl`, `Banner`, `Dropdown`, `Checkbox`, official icons). Hosts the coverage meter, token groups, and library health. |
 | `src/views/DesignHealthView.test.tsx` | UI component tests: honest empty states, binding payloads, clustering, scope accounting, and deprecation cards. |
 | `src/styles/design-health.css` | Stylesheet for the view. Colors only through `var(--figma-color-*)` tokens (hex solely as `var()` fallback). No keyframes. |
@@ -269,20 +269,50 @@ document-access restrictions:
   once (identity-keyed suppression in `selection-adapter.ts`: arm the node id
   before the assignment, consume on any event, suppress only when the event's
   selection matches; a no-op assignment — target already sole selection —
-  skips arming entirely). The verdict rides the `INSPECT_CODE_STATE` message
+  skips arming entirely). The verdict rides the `CANVAS_TARGET_STATE` message
   as `suppressDesignHealthRescan: true` (on both the success and the error
   emit paths), and `ui-controller` skips only the rescan sequence bump.
   Findings inside instances deep-select the flagged node inside the instance —
   the link reveals the row's own layer, never its main component
   (main-component navigation is a separate, future action).
 
+### 4. Color Normalization & Non-Visual Values
+
+- **One comparison space for matching and display:** `colorToHex` runs every
+  color through `normalizeColorToSrgb` with
+  `figma.root.documentColorProfile` before it becomes a match key or a shown
+  value. Audited paints and resolved variable colors both use this helper, so
+  a Display-P3 paint and the token it should match produce the same string.
+  An unknown or missing profile falls back to `LEGACY`, which is treated as
+  sRGB because Figma exposes no original profile for legacy files.
+- **Authored `sourceColor` is intentionally not mixed in:** paints may carry a
+  wide-gamut `sourceColor`, but resolved variable values do not, and
+  normalizing only one side would make exact-match candidates inconsistent.
+  Matching therefore uses the projected RGB that both sides share;
+  `sourceColor` stays display metadata for the export surfaces (token docs,
+  effect docs), never a second matching color space.
+- **Composed color variables resolve to one effective RGBA candidate:** a
+  `COLOR` variable that composes a color with a separate opacity variable
+  resolves through `colorToHex(color, (color.a ?? 1) * opacity)` — for
+  example `#1A33E680` — so it ranks exactly like a plain color with that
+  alpha.
+  Composed values whose slots are still alias references cannot be resolved
+  synchronously; they normalize to `undefined` and are skipped instead of
+  being mis-ranked as raw colors.
+- **`COLOR_OPACITY` is not node opacity:** `COLOR_OPACITY` is the scope for
+  float variables that feed a color's opacity channel. It is never mapped to
+  the audited node-opacity property — `isScopeCompatible('opacity', …)`
+  accepts only `OPACITY`-scoped variables, so a `COLOR_OPACITY` token never
+  surfaces as an opacity binding. EASING/TIMING candidates are likewise
+  filtered out because their values normalize to `undefined`.
+
 ---
 
 ## The UI Layer (`src/views/DesignHealthView.tsx`)
 
 Built strictly from `@create-figma-plugin/ui` inside a
-`<main aria-labelledby>` + `h1` document skeleton (or `EmptyInspectState`
-for empty/loading/error states):
+`<main aria-labelledby>` + `h1` document skeleton (or `EmptyState` for
+empty/loading/error states):
 
 1. **Header:** node name + type badge as the subject, and a truthful status
    line (`Auditing…` / `Binding tokens…` / `Updating library…` /
@@ -456,7 +486,7 @@ for empty/loading/error states):
   is not a complete gate; that gap is how a fully-rendered-in-tests sub-tab
   bar shipped invisible in dark Figma while every jsdom test stayed green.
   In the harness, FOCUS_NODE renders a transient "Would select … on canvas"
-  acknowledgment (never a synthetic `INSPECT_CODE_STATE`, which would bump
+  acknowledgment (never a synthetic selection-state message, which would bump
   the rescan sequence); the actual canvas selection/scroll it stands in for
   is only verifiable in real Figma.
 

@@ -1,11 +1,4 @@
 import { emit } from '@create-figma-plugin/utilities';
-import { formatGeneratedCode, type OutputPreferences } from '../output-preferences';
-import { GenerationContext } from '../layout/generation-context';
-import type { LayoutSourceNode } from '../layout/figma-layout-extractor';
-import {
-  generateReactLayout,
-  supportsReactLayout,
-} from '../layout/react-layout';
 import {
   buildTokenDocDocument,
 } from '../documentation/token-doc-model';
@@ -22,9 +15,6 @@ import type {
   ConnectionMetadata,
   DocFrameSelectedHandler,
   FigmaComponentSnapshot,
-  InspectCodeState,
-  InspectCodeStateHandler,
-  InspectCodeStateMessage,
   SourceComponentSnapshot,
   UiTargetState,
 } from '../types';
@@ -32,16 +22,8 @@ import {
   type ConnectionReadResult,
   type ResolvedSelection,
 } from './types';
-import { loadOutputPreferences } from './preferences';
 import {
-  createConnectedOutput,
-  inspectSceneNode,
-} from './codegen-adapter';
-import {
-  createConnectionReferences,
   createFigmaComponentSnapshot,
-  createSelectionLayoutName,
-  createSelectionVariantLogic,
   createTargetState,
   readConnectionMetadata,
   resolveSelection,
@@ -100,19 +82,12 @@ export async function sendSelectionState(
       ? readConnectionMetadata(selection.mainComponent)
       : null;
     const state = await createCanvasTargetState(selectedNodes, selection, connection);
-    const inspectState = formatInspectCodeState(await createInspectCodeState(
-      selectedNodes,
-      selectedNode,
-      selection,
-      connection,
-    ), await loadOutputPreferences());
 
     if (!isCurrentSelectionRefresh(requestId, selectedNodes)) {
       return;
     }
 
-    emitCanvasTargetState(source, state);
-    emit<InspectCodeStateHandler>('INSPECT_CODE_STATE', withRescanSuppression(inspectState, suppressDesignHealthRescan));
+    emitCanvasTargetState(source, state, suppressDesignHealthRescan);
 
     if (selectedNodes.length === 1) {
       const docMetadata = readDocFrameMetadata(selectedNodes[0]);
@@ -177,47 +152,21 @@ export async function sendSelectionState(
     emitCanvasTargetState(source, {
       status: 'empty',
       message,
-    });
-    emit<InspectCodeStateHandler>('INSPECT_CODE_STATE', withRescanSuppression({
-      status: 'invalid-selection',
-      message,
-    }, suppressDesignHealthRescan));
+    }, suppressDesignHealthRescan);
     emit<DocFrameSelectedHandler>('DOC_FRAME_SELECTED', {});
   }
-}
-
-/**
- * The error path must carry the flag too — otherwise a failing reveal
- * fail-opens into the very rescan the suppression exists to prevent.
- */
-function withRescanSuppression(
-  state: InspectCodeState,
-  suppressDesignHealthRescan: boolean,
-): InspectCodeStateMessage {
-  return suppressDesignHealthRescan
-    ? { ...state, suppressDesignHealthRescan: true }
-    : state;
-}
-
-export function formatInspectCodeState(state: InspectCodeState, preferences: OutputPreferences): InspectCodeState {
-  if (state.status === 'connected') {
-    return { ...state, output: { ...state.output, code: formatGeneratedCode(state.output.code, preferences) } };
-  }
-  if (state.status === 'layout') {
-    return {
-      ...state,
-      layout: { ...state.layout, tsx: formatGeneratedCode(state.layout.tsx, preferences) },
-      ...(state.variantLogic ? { variantLogic: { ...state.variantLogic, code: formatGeneratedCode(state.variantLogic.code, preferences) } } : {}),
-    };
-  }
-  return state;
 }
 
 export function emitCanvasTargetState(
   source: 'initial' | 'refresh' | 'selectionchange',
   state: UiTargetState,
+  suppressDesignHealthRescan = false,
 ): void {
-  emit<CanvasTargetStateHandler>('CANVAS_TARGET_STATE', { source, state });
+  emit<CanvasTargetStateHandler>('CANVAS_TARGET_STATE', {
+    source,
+    state,
+    ...(suppressDesignHealthRescan ? { suppressDesignHealthRescan: true } : {}),
+  });
 }
 
 export function isCurrentSelectionRefresh(
@@ -245,116 +194,6 @@ export function matchesCurrentSelection(selectedNodes: ReadonlyArray<SceneNode>)
 
   return currentSelection.length === selectedNodes.length
     && currentSelection.every((node, index) => node.id === selectedNodes[index].id);
-}
-
-export async function createInspectCodeState(
-  selectedNodes: ReadonlyArray<SceneNode>,
-  selectedNode: SceneNode | null,
-  selection: ResolvedSelection | null,
-  connection: ConnectionReadResult | null,
-): Promise<InspectCodeState> {
-  if (selectedNodes.length === 0) {
-    return { status: 'invalid-selection' };
-  }
-
-  if (selectedNodes.length > 1) {
-    return {
-      status: 'invalid-selection',
-      message: [
-        `${selectedNodes.length} layers selected.`,
-        'Select a single layer to generate its React layout.',
-      ].join('\n'),
-    };
-  }
-
-  if (selection) {
-    if (!connection || !connection.ok) {
-      if (connection?.issue) {
-        return {
-          status: 'connection-issue',
-          connectionIssue: connection.issue,
-          message: connection.message,
-        };
-      }
-      if (selectedNode && supportsReactLayout(selectedNode)) {
-        const context = new GenerationContext();
-        const [layout, inspection] = await Promise.all([
-          generateReactLayout(
-            selectedNode as unknown as LayoutSourceNode,
-            {
-              context,
-              rootName: createSelectionLayoutName(selection),
-            },
-          ),
-          inspectSceneNode(selectedNode, context),
-        ]);
-        return {
-          status: 'layout',
-          ...(isOutsideMainComponent(selectedNode)
-            ? { showUnconnectedComponents: true }
-            : {}),
-          layout,
-          inspection,
-          variantLogic: createSelectionVariantLogic(selection),
-        };
-      }
-      return { status: 'not-connected' };
-    }
-
-    const output = await createConnectedOutput(
-      connection.metadata,
-      selection,
-      selectedNode ?? selection.mainComponent,
-    );
-    return {
-      status: 'connected',
-      output: {
-        code: output.code,
-        deprecation: output.deprecation,
-        diagnostics: output.diagnostics,
-        explanation: output.explanation,
-        references: createConnectionReferences(connection.metadata),
-        runtimeRequirements: output.runtimeRequirements,
-      },
-    };
-  }
-
-  if (selectedNode) {
-    if (supportsReactLayout(selectedNode)) {
-      return {
-        status: 'layout',
-        ...(isOutsideMainComponent(selectedNode)
-          ? { showUnconnectedComponents: true }
-          : {}),
-        layout: await generateReactLayout(
-          selectedNode as unknown as LayoutSourceNode,
-        ),
-      };
-    }
-
-    return {
-      status: 'inspection',
-      inspection: await inspectSceneNode(selectedNode),
-    };
-  }
-
-  return { status: 'invalid-selection' };
-}
-
-export function isOutsideMainComponent(node: SceneNode): boolean {
-  if (node.type === 'COMPONENT' || node.type === 'COMPONENT_SET') {
-    return false;
-  }
-
-  let parent: BaseNode | null = node.parent;
-  while (parent && parent.type !== 'PAGE' && parent.type !== 'DOCUMENT') {
-    if (parent.type === 'COMPONENT' || parent.type === 'COMPONENT_SET') {
-      return false;
-    }
-    parent = parent.parent;
-  }
-
-  return true;
 }
 
 export async function createCanvasTargetState(

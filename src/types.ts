@@ -11,9 +11,6 @@ export const DEFAULT_CHILDREN_TEXT_PROPERTY = 'label';
 export const CONNECTION_NAMESPACE = 'tashil_storybook';
 export const CONNECTION_KEY = 'connection';
 
-import type { FrameInspection } from './inspect/types';
-import type { ReactLayoutResult } from './layout/types';
-import type { VariantLogicResult } from './layout/variant-logic';
 import type { FigmaSemanticSnapshot, SemanticConnectionRecipe } from './semantic/types';
 
 export type PropMapping = {
@@ -130,8 +127,8 @@ export type ConnectionMetadata = {
   mappingDocument?: MappingDocument;
   /**
    * Optional semantic connection recipe (independently versioned). When
-   * present, Dev Mode and Inspect Code resolve usage through the semantic
-   * pipeline instead of `propMappings`.
+   * present, Dev Mode resolves usage through the semantic pipeline instead of
+   * `propMappings`.
    */
   semanticRecipe?: SemanticConnectionRecipe;
 };
@@ -199,8 +196,6 @@ export type ApplyConnectionImportResultHandler = { name: 'APPLY_CONNECTION_IMPOR
 export type StorybookVariantOption = { label: string; targetToken: string };
 export type GenerateStoriesHandler = { name: 'GENERATE_STORIES'; handler: (payload: { selectedVariantTokens?: string[]; targetToken: string }) => void };
 export type GenerateStoriesResultHandler = { name: 'GENERATE_STORIES_RESULT'; handler: (result: { code?: string; fileName?: string; message?: string; ok: boolean; variants?: StorybookVariantOption[] }) => void };
-export type GenerateCodeConnectHandler = { name: 'GENERATE_CODE_CONNECT'; handler: (payload: { targetToken: string }) => void };
-export type GenerateCodeConnectResultHandler = { name: 'GENERATE_CODE_CONNECT_RESULT'; handler: (result: { code?: string; fileName?: string; message?: string; ok: boolean }) => void };
 export type LoadOutputPreferencesHandler = { name: 'LOAD_OUTPUT_PREFERENCES'; handler: () => void };
 export type LoadOutputPreferencesResultHandler = { name: 'LOAD_OUTPUT_PREFERENCES_RESULT'; handler: (result: { preferences: import('./output-preferences').OutputPreferences }) => void };
 export type SaveOutputPreferencesHandler = { name: 'SAVE_OUTPUT_PREFERENCES'; handler: (payload: { preferences: import('./output-preferences').OutputPreferences }) => void };
@@ -254,32 +249,6 @@ export type UiTargetState =
       message: string;
     };
 
-export type InspectCodeComponentOutput = {
-  code: string;
-  diagnostics?: string;
-  references?: ConnectionReferences;
-  /** Semantic connections: which design values produced each code prop. */
-  explanation?: string;
-  /** Semantic connections: props supplied by application code, one per line. */
-  runtimeRequirements?: string;
-  /** Semantic connections: advisory deprecation notice; code stays available. */
-  deprecation?: string;
-};
-
-export type InspectCodeState =
-  | { status: 'invalid-selection'; message?: string }
-  | { status: 'not-connected' }
-  | { status: 'connection-issue'; message: string; connectionIssue: ConnectionIssue }
-  | { status: 'connected'; output: InspectCodeComponentOutput }
-  | {
-      status: 'layout';
-      layout: ReactLayoutResult;
-      inspection?: FrameInspection;
-      showUnconnectedComponents?: boolean;
-      variantLogic?: VariantLogicResult;
-    }
-  | { status: 'inspection'; inspection: FrameInspection };
-
 export type OpenExternalHandler = {
   name: 'OPEN_EXTERNAL';
   handler: (payload: {
@@ -290,7 +259,7 @@ export type OpenExternalHandler = {
 
 export type CodegenBlock = {
   title: string;
-  language: 'CSS' | 'PLAINTEXT' | 'TYPESCRIPT';
+  language: 'PLAINTEXT' | 'TYPESCRIPT';
   code: string;
 };
 
@@ -299,6 +268,8 @@ export type CanvasTargetStateHandler = {
   handler: (payload: {
     source: 'initial' | 'refresh' | 'selectionchange';
     state: UiTargetState;
+    /** Set by the FOCUS_NODE reveal so Design Health does not rescan. */
+    suppressDesignHealthRescan?: boolean;
   }) => void;
 };
 
@@ -316,20 +287,6 @@ export type ComponentTargetStateHandler = {
     requestId: string;
     state: UiTargetState;
   }) => void;
-};
-
-/**
- * INSPECT_CODE_STATE payload. `suppressDesignHealthRescan` marks a state
- * produced by the programmatic reveal selection (FOCUS_NODE) so the Design
- * Health tab does not treat it as a user selection change.
- */
-export type InspectCodeStateMessage = InspectCodeState & {
-  suppressDesignHealthRescan?: boolean;
-};
-
-export type InspectCodeStateHandler = {
-  name: 'INSPECT_CODE_STATE';
-  handler: (state: InspectCodeStateMessage) => void;
 };
 
 export type SaveConnectionHandler = {

@@ -27,6 +27,8 @@ import {
   type DocumentationGenerationCancellation,
 } from '../documentation/generation-cancellation';
 import type { DocStyleKind, TokenGroupingDepth } from '../documentation/types';
+import { normalizeColorToSrgb, type SourceColor } from '../color-profile';
+import { readDocumentColorProfile } from './color-profile';
 import type {
   ConnectionMetadata,
   DocGenerationProgressHandler,
@@ -107,9 +109,22 @@ export async function formatTextStyleValue(
   const fontStyleVar = fontStyleId ? await resolveVariableById(fontStyleId, variablesById) : null;
   const fontStyleStr = fontStyleVar?.name ?? style.fontName.style;
 
-  const fontParts = (fontFamilyVar || fontStyleVar)
+  const variationSettings = style.fontName.variationSettings;
+  const variationSuffix = variationSettings !== undefined
+      && Object.keys(variationSettings).length > 0
+    ? ` (${Object.entries(variationSettings)
+      .map(([axis, value]) => `${axis} ${value}`)
+      .join(', ')})`
+    : '';
+  const baseFontParts = (fontFamilyVar || fontStyleVar)
     ? [fontFamilyStr, fontStyleStr].filter(Boolean)
     : [`${style.fontName.family} ${style.fontName.style}`.trim()];
+  const fontParts = variationSuffix.length > 0 && baseFontParts.length > 0
+    ? [
+        ...baseFontParts.slice(0, -1),
+        `${baseFontParts[baseFontParts.length - 1]}${variationSuffix}`,
+      ]
+    : baseFontParts;
 
   const fontSizeId = getVariableAliasId(bound.fontSize);
   const fontSizeVar = fontSizeId ? await resolveVariableById(fontSizeId, variablesById) : null;
@@ -150,9 +165,19 @@ export function formatDimension(value: number): string {
   return value === 0 ? '0' : `${value}px`;
 }
 
-export function formatEffectColor(color: RGBA): string {
+export function formatEffectColor(
+  color: RGBA & { sourceColor?: SourceColor },
+): string {
+  // Effect docs are a user-facing export surface: use the authored source
+  // color when Figma provides one, otherwise normalize the document profile
+  // projection to sRGB. Alpha always comes from the effect's RGBA.
+  const srgb = normalizeColorToSrgb({
+    color,
+    profile: readDocumentColorProfile(),
+    ...(color.sourceColor === undefined ? {} : { sourceColor: color.sourceColor }),
+  });
   const channel = (value: number) => Math.round(value * 255);
-  return `rgba(${channel(color.r)}, ${channel(color.g)}, ${channel(color.b)}, ${Number(color.a.toFixed(2))})`;
+  return `rgba(${channel(srgb.r)}, ${channel(srgb.g)}, ${channel(srgb.b)}, ${Number((srgb.a ?? color.a).toFixed(2))})`;
 }
 
 export async function formatEffectStyleValue(

@@ -1,13 +1,17 @@
 /**
- * Format one connected-component usage as copyable snippet text — imports,
- * blank line, JSX — byte-identical to `createUsageSnippet`'s single-component
- * output so an entry copied from the inspection view matches selecting that
- * instance alone.
+ * Format connected-component usages as copyable TypeScript snippets for Dev
+ * Mode. Code generation only — no CSS inspection or Figma runtime access.
  */
 
-import { renderImportLines } from '../layout/imports';
-import type { ComponentUsage } from '../layout/types';
-import type { ConnectedComponentEntry } from './types';
+import { renderImportLines } from './imports';
+import type { ComponentUsage } from './types';
+
+export type ConnectedComponentEntry = {
+  nodeId: string;
+  layerPath: string[];
+  componentName: string;
+  usage: ComponentUsage;
+};
 
 export function formatUsageSnippet(usage: ComponentUsage): string {
   return [renderImportLines(usage.imports), '', usage.jsx].join('\n');
@@ -16,15 +20,15 @@ export function formatUsageSnippet(usage: ComponentUsage): string {
 export type ConnectedComponentsSnippetOptions = {
   /**
    * Emit a `//./ …` source comment above each usage, showing where the
-   * instance lives inside the inspected selection. Defaults to true; the Dev
-   * Mode "Layer path comments" preference turns it off.
+   * instance lives inside the selected tree. Defaults to true; the Dev Mode
+   * "Layer path comments" preference turns it off.
    */
   pathComments?: boolean;
 };
 
 /**
- * Format a frame's connected components as one copyable TypeScript snippet for
- * Dev Mode: deduplicated imports, then each usage optionally preceded by its
+ * Format a selection's connected components as one copyable TypeScript
+ * snippet: deduplicated imports, then each usage optionally preceded by its
  * source comment.
  *
  * When the same imported name arrives from two different modules, cross-entry
@@ -65,7 +69,7 @@ export function formatConnectedComponentsSnippet(
 }
 
 /**
- * `//./ <layers inside the selection> / <name>` — relative to the inspected
+ * `//./ <layers inside the selection> / <name>` — relative to the selected
  * root, so the root's own name (the first path segment) is dropped.
  */
 function sourceComment(layerPath: string[]): string {

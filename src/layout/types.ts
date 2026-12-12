@@ -47,7 +47,13 @@ export type ComponentUsage = {
 export type LayoutAxis = 'horizontal' | 'vertical';
 
 /** Main-axis alignment, from Figma `primaryAxisAlignItems`. */
-export type JustifyContent = 'flex-start' | 'center' | 'flex-end' | 'space-between';
+export type JustifyContent =
+  | 'flex-start'
+  | 'center'
+  | 'flex-end'
+  | 'space-between'
+  | 'space-evenly'
+  | 'space-around';
 
 /** Cross-axis alignment, from Figma `counterAxisAlignItems`. */
 export type AlignItems = 'flex-start' | 'center' | 'flex-end' | 'baseline' | 'stretch';
@@ -255,6 +261,7 @@ export type LayoutDiagnosticReason =
   | 'absolute-positioning'
   | 'unsupported-paint'
   | 'unsupported-effect'
+  | 'unsupported-transform'
   | 'hidden-layer'
   | 'name-collision'
   | 'node-limit'

@@ -5,8 +5,6 @@
   },
   "include": [
     "src/main.test.ts",
-    "src/inspect/inspect-frame.test.ts",
-    "src/inspect/semantic-inspect.test.ts",
     "src/layout/react-layout.test.ts"
   ]
 }

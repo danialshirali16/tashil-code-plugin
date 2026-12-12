@@ -180,6 +180,114 @@ describe('buildTokenDocDocument', () => {
     expect(bgToken!.valuesByMode.m1.hexColor).toBe('#2463eb');
   });
 
+  it('formats easing, timing, and composed color values', () => {
+    const collection: RawCollectionData = {
+      collectionId: 'motion',
+      collectionName: 'Motion',
+      modes: [{ modeId: 'm1', name: 'Default' }],
+      tokens: [
+        {
+          id: 'ease',
+          name: 'ease/standard',
+          valuesByMode: {
+            m1: {
+              resolvedType: 'EASING',
+              value: {
+                type: 'CUSTOM_CUBIC_BEZIER',
+                easingFunctionCubicBezier: { x1: 0.4, y1: 0, x2: 0.2, y2: 1 },
+              },
+            },
+          },
+        },
+        {
+          id: 'duration',
+          name: 'duration/fast',
+          valuesByMode: { m1: { resolvedType: 'TIMING', value: 0.3 } },
+        },
+        {
+          id: 'veil',
+          name: 'color/brand-veil',
+          valuesByMode: {
+            m1: {
+              isColor: true,
+              resolvedType: 'COLOR',
+              value: { color: { r: 0.1, g: 0.2, b: 0.9 }, opacity: 0.5 },
+            },
+          },
+        },
+      ],
+    };
+
+    const doc = buildTokenDocDocument(collection);
+    const tokens = doc.sections.flatMap((section) => section.tokens);
+
+    const ease = tokens.find((token) => token.name === 'ease/standard');
+    expect(ease!.valuesByMode.m1).toMatchObject({
+      rawValue: 'cubic-bezier(0.4, 0, 0.2, 1)',
+      resolvedType: 'EASING',
+    });
+    expect(ease!.valuesByMode.m1.easing?.type).toBe('CUSTOM_CUBIC_BEZIER');
+
+    const duration = tokens.find((token) => token.name === 'duration/fast');
+    expect(duration!.valuesByMode.m1).toMatchObject({
+      rawValue: 0.3,
+      resolvedType: 'TIMING',
+      unit: 's',
+    });
+
+    const veil = tokens.find((token) => token.name === 'color/brand-veil');
+    expect(veil!.valuesByMode.m1).toMatchObject({
+      composedOpacity: 0.5,
+      hexColor: '#1a33e680',
+      resolvedType: 'COLOR',
+    });
+  });
+
+  it('falls back safely for unresolved easing and composed-color aliases', () => {
+    const collection = {
+      collectionId: 'unresolved',
+      collectionName: 'Unresolved',
+      modes: [{ modeId: 'm1', name: 'Default' }],
+      tokens: [
+        {
+          id: 'ease-alias',
+          name: 'ease/remote',
+          valuesByMode: {
+            m1: {
+              resolvedType: 'EASING',
+              value: { type: 'VARIABLE_ALIAS', id: 'remote-ease' },
+            },
+          },
+        },
+        {
+          id: 'composed-alias',
+          name: 'color/remote-composed',
+          valuesByMode: {
+            m1: {
+              resolvedType: 'COLOR',
+              value: {
+                color: { type: 'VARIABLE_ALIAS', id: 'remote-color' },
+                opacity: { type: 'VARIABLE_ALIAS', id: 'remote-opacity' },
+              },
+            },
+          },
+        },
+      ],
+    } as unknown as RawCollectionData;
+
+    const doc = buildTokenDocDocument(collection);
+    const tokens = doc.sections.flatMap((section) => section.tokens);
+
+    const ease = tokens.find((token) => token.name === 'ease/remote');
+    expect(typeof ease!.valuesByMode.m1.rawValue).toBe('string');
+    expect(ease!.valuesByMode.m1.rawValue).not.toBe('undefined');
+    expect(ease!.valuesByMode.m1.easing).toBeUndefined();
+
+    const composed = tokens.find((token) => token.name === 'color/remote-composed');
+    expect(composed!.valuesByMode.m1.hexColor).toBeUndefined();
+    expect(String(composed!.valuesByMode.m1.rawValue)).not.toContain('NaN');
+  });
+
   it('generates dynamic headlines and descriptions for arbitrary groups and token types', () => {
     const arbitraryCollection: RawCollectionData = {
       collectionId: 'col-dyn',

@@ -15,10 +15,10 @@ import {
   type SemanticRuntimeRequirement,
   type SemanticTargetExplanation,
 } from '../semantic/resolver';
-import { formatCssBlock } from '../inspect/css-partition';
-import { formatConnectedComponentsSnippet } from '../inspect/usage-snippet';
-import { inspectFrame, type InspectableNode } from '../inspect/inspect-frame';
-import type { ConnectedComponentEntry, FrameInspection } from '../inspect/types';
+import {
+  formatConnectedComponentsSnippet,
+  type ConnectedComponentEntry,
+} from '../layout/usage-snippet';
 import type {
   CodegenBlock,
   ConnectionMetadata,
@@ -165,15 +165,12 @@ export function countSceneNodes(root: SceneNode, limit: number): number {
 /**
  * Category 1: Selected a Frame / Container
  * - Generated Code
- * - Layout (CSS)
- * - Style (CSS)
  */
 export async function generateFrameLayoutBlocks(node: SceneNode): Promise<CodegenBlock[]> {
   const nodeCount = countSceneNodes(node, MAX_FRAME_CODEGEN_NODES);
 
   if (nodeCount > MAX_FRAME_CODEGEN_NODES) {
-    const inspection = await inspectSceneNode(node);
-    const blocks: CodegenBlock[] = [
+    return [
       createPlainTextBlock(
         'Generated Code',
         [
@@ -183,46 +180,31 @@ export async function generateFrameLayoutBlocks(node: SceneNode): Promise<Codege
         ].join('\n'),
       ),
     ];
-    blocks.push(...createCssBlocks(inspection));
-    return blocks;
   }
 
   const context = new GenerationContext();
-  const [layoutResult, inspectionResult] = await Promise.allSettled([
-    generateReactLayout(
+  try {
+    const layout = await generateReactLayout(
       node as unknown as LayoutSourceNode,
       { context },
-    ),
-    inspectSceneNode(node, context),
-  ]);
-
-  const blocks: CodegenBlock[] = [];
-  if (layoutResult.status === 'fulfilled') {
-    blocks.push({
+    );
+    return [{
       title: 'Generated Code',
       language: 'TYPESCRIPT',
-      code: layoutResult.value.tsx,
-    });
-  } else {
-    blocks.push(createPlainTextBlock(
+      code: layout.tsx,
+    }];
+  } catch (error) {
+    return [createPlainTextBlock(
       'React generation notes',
-      `React generation failed: ${formatUnexpectedError(layoutResult.reason)}`,
-    ));
+      `React generation failed: ${formatUnexpectedError(error)}`,
+    )];
   }
-
-  if (inspectionResult.status === 'fulfilled') {
-    blocks.push(...createCssBlocks(inspectionResult.value));
-  }
-
-  return blocks;
 }
 
 /**
  * Category 2: Selected a Connected Component
  * - Generated Code
  * - References
- * - Layout (CSS)
- * - Style (CSS)
  * - Notes
  */
 export async function generateConnectedComponentBlocks(
@@ -243,9 +225,6 @@ export async function generateConnectedComponentBlocks(
   if (references) {
     blocks.push(createPlainTextBlock('References', references));
   }
-
-  const inspection = await inspectSceneNode(selectedNode);
-  blocks.push(...createCssBlocks(inspection));
 
   const noteItems: string[] = [];
   if (output.deprecation) {
@@ -268,8 +247,6 @@ export async function generateConnectedComponentBlocks(
  * Category 3: Selected a NotConnected Component
  * - ⚠️ The component isn't Connect (Simple message)
  * - Variant logic (if available)
- * - Layout (CSS)
- * - Style (CSS)
  */
 export async function generateNotConnectedComponentBlocks(
   selection: ResolvedSelection,
@@ -295,84 +272,23 @@ export async function generateNotConnectedComponentBlocks(
     });
   }
 
-  const inspection = await inspectSceneNode(node);
-  blocks.push(...createCssBlocks(inspection));
-
   return blocks;
 }
 
 /**
  * Category 4: Selected a Primitive / Vector / Text
  * - Content (Only for Texts)
- * - Layout (CSS)
- * - Style (CSS)
+ * - A note for other primitive layers, which have no generated code.
  */
 export async function generatePrimitiveBlocks(node: SceneNode): Promise<CodegenBlock[]> {
-  const blocks: CodegenBlock[] = [];
-
   if (node.type === 'TEXT' && 'characters' in node && typeof node.characters === 'string') {
-    blocks.push(createPlainTextBlock('Content', node.characters));
+    return [createPlainTextBlock('Content', node.characters)];
   }
 
-  const inspection = await inspectSceneNode(node);
-  blocks.push(...createCssBlocks(inspection));
-
-  return blocks;
-}
-
-export function createCssBlocks(inspection: FrameInspection): CodegenBlock[] {
-  const blocks: CodegenBlock[] = [];
-
-  const layoutCss = formatCssBlock(inspection.css.layout);
-  if (layoutCss) {
-    blocks.push({ title: 'Layout', language: 'CSS', code: layoutCss });
-  }
-
-  const styleCssRaw = formatCssBlock(inspection.css.style);
-  if (styleCssRaw) {
-    let styleCss = styleCssRaw;
-    if (inspection.textStyleName) {
-      const comment = `/* Text style: "${inspection.textStyleName}" */`;
-      const lines = styleCss.split('\n');
-      let lastColorIndex = -1;
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].trimStart().startsWith('color:')) {
-          lastColorIndex = i;
-        }
-      }
-      if (lastColorIndex === -1) {
-        styleCss = `${comment}\n${styleCss}`;
-      } else {
-        lines.splice(lastColorIndex + 1, 0, comment);
-        styleCss = lines.join('\n');
-      }
-    }
-    if (inspection.effectStyleName) {
-      const comment = `/* ${inspection.effectStyleName} */`;
-      const lines = styleCss.split('\n');
-      let effectIndex = -1;
-      for (let i = 0; i < lines.length; i++) {
-        const trimmed = lines[i].trimStart();
-        if (
-          trimmed.startsWith('box-shadow:')
-          || trimmed.startsWith('filter:')
-          || trimmed.startsWith('backdrop-filter:')
-        ) {
-          effectIndex = i;
-          break;
-        }
-      }
-      if (effectIndex === -1) {
-        styleCss = `${styleCss}\n${comment}`;
-      } else {
-        lines.splice(effectIndex, 0, comment);
-        styleCss = lines.join('\n');
-      }
-    }
-    blocks.push({ title: 'Style', language: 'CSS', code: styleCss });
-  }
-
-  return blocks;
+  return [createPlainTextBlock(
+    'Generated Code',
+    'No generated code is available for this layer type. Select a connected component, component set, or frame.',
+  )];
 }
 
 export async function createConnectedOutput(
@@ -444,25 +360,6 @@ export function formatRuntimeRequirements(
       return `${label}: ${requirement.typeName}${note}`;
     })
     .join('\n');
-}
-
-export async function inspectSceneNode(
-  node: SceneNode,
-  context?: GenerationContext,
-): Promise<FrameInspection> {
-  return inspectFrame(node as unknown as InspectableNode, {
-    context,
-    loadTextStyle: loadFigmaTextStyle,
-    loadEffectStyle: loadFigmaTextStyle,
-  });
-}
-
-export async function loadFigmaTextStyle(id: string): Promise<{ name: string } | null> {
-  if (typeof figma === 'undefined' || typeof figma.getStyleByIdAsync !== 'function') {
-    return null;
-  }
-  const style = await figma.getStyleByIdAsync(id);
-  return style ? { name: style.name } : null;
 }
 
 export function readPathCommentsPreference(): boolean {

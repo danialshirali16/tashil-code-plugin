@@ -1,9 +1,4 @@
 declare const styles: {
-  readonly "accessibility-badge": string;
-  readonly "accessibility-badge-pass": string;
-  readonly "accessibility-badge-warning": string;
-  readonly "accessibility-badges": string;
-  readonly "accessibility-checks": string;
   readonly "advanced-mappings": string;
   readonly "choice": string;
   readonly "choice-list": string;

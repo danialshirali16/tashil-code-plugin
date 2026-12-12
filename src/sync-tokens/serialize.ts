@@ -10,6 +10,8 @@ import {
   type AliasValue,
   type ColorFormat,
   type ColorValue,
+  type ComposedColorValue,
+  type EasingValue,
   type ExportOptions,
   type NameStyle,
   type Token,
@@ -118,6 +120,88 @@ export function formatColor(value: ColorValue, format: ColorFormat, alias?: Alia
   }
 }
 
+/** Format a timing variable (seconds) as a CSS time value. */
+export function formatDuration(seconds: number): string {
+  const value = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  if (value === 0) {
+    return '0s';
+  }
+  return value < 1 ? `${trimNumber(value * 1000)}ms` : `${trimNumber(value)}s`;
+}
+
+/**
+ * Format a Figma easing value as a CSS timing function.
+ *
+ * Named Figma easings map to their closest CSS equivalents. Spring easing has
+ * no CSS primitive; it is approximated with `linear()` and remains structured
+ * in JSON/DTCG output.
+ */
+export function formatEasing(easing: EasingValue): string {
+  switch (easing.type) {
+    case 'LINEAR': return 'linear';
+    case 'EASE_IN': return 'ease-in';
+    case 'EASE_OUT': return 'ease-out';
+    case 'EASE_IN_AND_OUT': return 'ease-in-out';
+    case 'EASE_IN_BACK': return 'cubic-bezier(0.36, 0, 0.66, -0.56)';
+    case 'EASE_OUT_BACK': return 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+    case 'EASE_IN_AND_OUT_BACK': return 'cubic-bezier(0.68, -0.6, 0.32, 1.6)';
+    case 'GENTLE': return 'cubic-bezier(0.4, 0, 0.2, 1)';
+    case 'QUICK': return 'cubic-bezier(0.2, 0, 0, 1)';
+    case 'BOUNCY': return 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+    case 'SLOW': return 'cubic-bezier(0.4, 0, 0.6, 1)';
+    case 'CUSTOM_CUBIC_BEZIER': {
+      const bezier = easing.easingFunctionCubicBezier;
+      return bezier === undefined
+        ? 'linear'
+        : `cubic-bezier(${trimNumber(bezier.x1)}, ${trimNumber(bezier.y1)}, ${trimNumber(bezier.x2)}, ${trimNumber(bezier.y2)})`;
+    }
+    case 'CUSTOM_SPRING':
+      return `linear(${sampleSpring(easing.easingFunctionSpring?.bounce ?? 0.3)})`;
+    case 'HOLD':
+      return 'steps(1, end)';
+  }
+}
+
+function sampleSpring(bounce: number): string {
+  const samples = 20;
+  const points: string[] = [];
+  for (let index = 0; index <= samples; index += 1) {
+    const time = index / samples;
+    const value = index === samples
+      ? 1
+      : 1 - Math.exp(-6 * time) * Math.cos(2 * Math.PI * (1 + bounce * 2) * time);
+    points.push(`${trimNumber(time * 100)}% ${trimNumber(value)}`);
+  }
+  return points.join(', ');
+}
+
+/**
+ * Format a composed color. The effective alpha is the color's own alpha times
+ * the separately authored opacity. If the requested format cannot carry alpha
+ * (rgb), rgba is used instead so the composed opacity is never silently lost.
+ */
+export function formatComposedColor(
+  value: ComposedColorValue,
+  format: ColorFormat,
+): string {
+  if (format === 'variable' && value.colorAlias !== undefined && value.opacity >= 0.999) {
+    return formatColor(value.color, 'variable', value.colorAlias);
+  }
+  const effective = {
+    ...value.color,
+    a: clamp01((value.color.a ?? 1) * value.opacity),
+  };
+  const hasAlpha = effective.a !== undefined && effective.a < 0.999;
+  if (hasAlpha && (format === 'rgb' || format === 'variable')) {
+    return formatColor(effective, 'rgba');
+  }
+  return formatColor(effective, format === 'variable' ? 'rgb' : format);
+}
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
 /** Format a numeric value, applying px→rem only to length-scoped tokens. */
 export function formatNumber(value: number, token: Token, options: ExportOptions): string {
   if (!options.convertPxToRem) {
@@ -157,6 +241,12 @@ function formatTokenValueOf(value: TokenValue, token: Token, options: ExportOpti
       return quoteIfNeeded(value.value);
     case 'boolean':
       return value.value ? 'true' : 'false';
+    case 'easing':
+      return formatEasing(value.value);
+    case 'timing':
+      return formatDuration(value.value);
+    case 'composed-color':
+      return formatComposedColor(value.value, options.colorFormat);
   }
 }
 

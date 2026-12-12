@@ -20,7 +20,6 @@ import type {
 import {
   CURRENT_SCHEMA_VERSION,
   type ConnectionMetadata,
-  type InspectCodeState,
   type MappingDocument,
   type UiTargetState,
 } from './types';
@@ -209,13 +208,19 @@ describe('Plugin rendered interactions', () => {
       expect(emittedPayloads('SCAN_DESIGN_HEALTH')).toHaveLength(1);
     });
 
-    receive('INSPECT_CODE_STATE', { status: 'invalid-selection' });
+    receive('CANVAS_TARGET_STATE', {
+      source: 'selectionchange',
+      state: { status: 'empty' },
+    });
     await waitFor(() => {
       expect(emittedPayloads('SCAN_DESIGN_HEALTH')).toHaveLength(2);
     });
 
     fireEvent.click(screen.getByRole('tab', { name: 'Components' }));
-    receive('INSPECT_CODE_STATE', { status: 'invalid-selection' });
+    receive('CANVAS_TARGET_STATE', {
+      source: 'selectionchange',
+      state: { status: 'empty' },
+    });
     expect(emittedPayloads('SCAN_DESIGN_HEALTH')).toHaveLength(2);
   });
 
@@ -227,11 +232,18 @@ describe('Plugin rendered interactions', () => {
       expect(emittedPayloads('SCAN_DESIGN_HEALTH')).toHaveLength(1);
     });
 
-    receive('INSPECT_CODE_STATE', { status: 'invalid-selection', suppressDesignHealthRescan: true });
+    receive('CANVAS_TARGET_STATE', {
+      source: 'selectionchange',
+      state: { status: 'empty' },
+      suppressDesignHealthRescan: true,
+    });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(emittedPayloads('SCAN_DESIGN_HEALTH')).toHaveLength(1);
 
-    receive('INSPECT_CODE_STATE', { status: 'invalid-selection' });
+    receive('CANVAS_TARGET_STATE', {
+      source: 'selectionchange',
+      state: { status: 'empty' },
+    });
     await waitFor(() => {
       expect(emittedPayloads('SCAN_DESIGN_HEALTH')).toHaveLength(2);
     });
@@ -445,24 +457,24 @@ describe('Plugin rendered interactions', () => {
     renderPlugin();
 
     const connectTab = screen.getByRole('tab', { name: 'Components' });
-    const inspectTab = screen.getByRole('tab', { name: 'Inspect Code' });
+    const syncTokensTab = screen.getByRole('tab', { name: 'Sync Tokens' });
     const settingsTab = screen.getByRole('tab', { name: 'Settings' });
     connectTab.focus();
 
     fireEvent.keyDown(connectTab, { key: 'ArrowRight' });
-    expect(document.activeElement).toBe(inspectTab);
-    expect(inspectTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(syncTokensTab);
+    expect(syncTokensTab.getAttribute('aria-selected')).toBe('true');
 
-    fireEvent.keyDown(inspectTab, { key: 'Home' });
+    fireEvent.keyDown(syncTokensTab, { key: 'Home' });
     expect(document.activeElement).toBe(connectTab);
     expect(connectTab.getAttribute('aria-selected')).toBe('true');
 
     fireEvent.keyDown(connectTab, { key: 'End' });
     expect(document.activeElement).toBe(settingsTab);
 
-    // ArrowLeft from the Inspect Code tab returns focus to Components.
-    fireEvent.click(inspectTab);
-    fireEvent.keyDown(inspectTab, { key: 'ArrowLeft' });
+    // ArrowLeft from the second tab returns focus to Components.
+    fireEvent.click(syncTokensTab);
+    fireEvent.keyDown(syncTokensTab, { key: 'ArrowLeft' });
     expect(document.activeElement).toBe(connectTab);
   });
 
@@ -1037,16 +1049,6 @@ describe('Plugin rendered interactions', () => {
       .toBe(true);
   });
 
-  it('requests Code Connect download only from the explicit connected action', () => {
-    renderPlugin();
-    receive('SELECTION_STATE', readySelection(existingConnection(), undefined, 'button-target'));
-    fireEvent.click(screen.getByRole('button', { name: 'Download Code Connect' }));
-    expect(emittedPayloads('GENERATE_CODE_CONNECT')).toContainEqual({
-      selectionToken: 'button-target',
-      targetToken: 'button-target',
-    });
-  });
-
   it('renders content and RTL icon-slot mappings as first-class rows', () => {
     const mappingDocument: MappingDocument = {
       figmaSnapshot: {
@@ -1555,270 +1557,6 @@ export const TashilInfoModal: React.FC<InfoModalProps> = () => null;
       'Button selected. This component already has a Storybook connection.',
     )).toBeTruthy();
     expect(screen.getByLabelText('Source component name')).toBeTruthy();
-  });
-
-  it('renders the redesigned references and opens final reference URLs', () => {
-    renderPlugin();
-    const inspectState: InspectCodeState = {
-      status: 'connected',
-      output: {
-        code: 'import { Button } from "tashil-ui";\n\n<Button />',
-        references: {
-          sourcePath: 'src/Button.tsx',
-          sourceUrl: 'https://github.example/components/Button.tsx',
-          storybookUrl: 'https://storybook.example/?path=/story/button',
-        },
-      },
-    };
-    receive('INSPECT_CODE_STATE', inspectState);
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open Storybook in browser' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Source URL in browser' }));
-    expect(emittedPayloads('OPEN_EXTERNAL')).toEqual([
-      {
-        target: 'storybook',
-        url: 'https://storybook.example/?path=/story/button',
-      },
-      {
-        target: 'source',
-        url: 'https://github.example/components/Button.tsx',
-      },
-    ]);
-    expect(screen.getByText('Source URL')).toBeTruthy();
-    expect(screen.getByText('Source path')).toBeTruthy();
-    expect(screen.getByText('src/Button.tsx')).toBeTruthy();
-  });
-
-  it('shows a deprecation notice in Inspect without hiding the code', () => {
-    renderPlugin();
-    receive('INSPECT_CODE_STATE', {
-      status: 'connected',
-      output: {
-        code: 'import { ConfirmationDialog } from "@tashilcar/ui";\n\n<ConfirmationDialog />',
-        deprecation: 'ConfirmationDialog is deprecated. Use AlertDialog instead.',
-      },
-    });
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    expect(screen.getByText('⚠️ Deprecated')).toBeTruthy();
-    expect(screen.getByText('ConfirmationDialog is deprecated. Use AlertDialog instead.')).toBeTruthy();
-    // Code is still shown.
-    expect(document.body.textContent).toContain('<ConfirmationDialog');
-  });
-
-  it('renders semantic runtime requirements and explanation as separate blocks', () => {
-    renderPlugin();
-    receive('INSPECT_CODE_STATE', {
-      status: 'connected',
-      output: {
-        code: 'import { ConfirmationDialog } from "@tashilcar/ui";\n\n<ConfirmationDialog />',
-        explanation: 'title — From nested text "Header / Title".',
-        runtimeRequirements: 'onConfirm: () => void',
-      },
-    });
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    expect(screen.getByText('Set in application')).toBeTruthy();
-    expect(screen.getByText('Why this structure?')).toBeTruthy();
-    expect(document.body.textContent).toContain('onConfirm: () => void');
-    expect(document.body.textContent).toContain('title — From nested text "Header / Title".');
-    expect(screen.queryByText('Mapping diagnostics')).toBeNull();
-  });
-
-  it('highlights JSX nested inside prop expressions as structured TSX', () => {
-    renderPlugin();
-    receive('INSPECT_CODE_STATE', {
-      status: 'connected',
-      output: {
-        code: [
-          '<Button',
-          '  color={"primary"}',
-          '  renderLeftIcon={<Icon name="chevron-left" />}',
-          '/>',
-        ].join('\n'),
-      },
-    });
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    const nestedTag = screen.getByText('<Icon');
-    const nestedString = screen.getByText('"chevron-left"');
-    const scalarExpression = screen.getByText('"primary"');
-    const nestedLine = nestedTag.parentElement;
-
-    expect(nestedTag.classList.contains('syntax-tag')).toBe(true);
-    expect(nestedString.classList.contains('syntax-string')).toBe(true);
-    expect(scalarExpression.classList.contains('syntax-expression')).toBe(true);
-    expect(
-      Array.from(nestedLine?.querySelectorAll('.syntax-expression') || [])
-        .map((token) => token.textContent),
-    ).toEqual(['{', '}']);
-  });
-
-  it('renders a full generated styled-components React layout', () => {
-    renderPlugin();
-    receive('INSPECT_CODE_STATE', {
-      status: 'layout',
-      showUnconnectedComponents: true,
-      layout: {
-        componentCount: 1,
-        componentName: 'PaymentForm',
-        diagnostics: [
-          {
-            severity: 'info',
-            reason: 'unconnected-instance',
-            message: 'The button is not connected.',
-            layerPath: ['Payment form', 'Submit button'],
-          },
-          {
-            severity: 'warning',
-            reason: 'unsupported-paint',
-            message: 'A visual layer needs review.',
-          },
-        ],
-        fidelity: {
-          unresolvedComponents: 0,
-          unsupportedAssets: 1,
-          omittedDeclarations: 0,
-        },
-        nodeName: 'Payment form',
-        nodeType: 'FRAME',
-        runtimeRequirements: ['onSubmit: () => void'],
-        wrapperCount: 2,
-        tsx: [
-          'import styled from "styled-components";',
-          'import { Button } from "@tashilcar/swiss-army-knife";',
-          '',
-          'const PaymentFormRoot = styled.div`',
-          '  display: flex;',
-          '`;',
-          '',
-          'export function PaymentForm() {',
-          '  return <PaymentFormRoot><Button /></PaymentFormRoot>;',
-          '}',
-        ].join('\n'),
-      },
-    } as InspectCodeState);
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    expect(screen.getByText('React frame structure')).toBeTruthy();
-    expect(screen.getByText('Not connected')).toBeTruthy();
-    expect(screen.getByText('Submit button')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Payment form', level: 2 })).toBeTruthy();
-    expect(screen.getByText('PaymentForm.tsx')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Copy generated React/ })).toBeTruthy();
-    expect(document.body.textContent).toContain('export function PaymentForm');
-    expect(document.body.textContent).toContain('display: flex;');
-    expect(screen.getByText('Set in application')).toBeTruthy();
-    expect(document.body.textContent).toContain('onSubmit: () => void');
-    expect(screen.getByText('Generation notes')).toBeTruthy();
-    expect(document.body.textContent).toContain('A visual layer needs review.');
-    expect(document.body.textContent).toContain('Unsupported assets1');
-    expect(document.body.textContent).not.toContain('.module.css');
-  });
-
-  it('renders the inspection view with Layout, Style, and connected components', () => {
-    renderPlugin();
-    const inspectionState: InspectCodeState = {
-      status: 'inspection',
-      inspection: {
-        nodeName: 'Payment form',
-        nodeType: 'FRAME',
-        css: {
-          layout: [
-            { property: 'display', value: 'flex' },
-            { property: 'gap', value: 'var(--spacer-3, 1rem)' },
-          ],
-          style: [
-            { property: 'border-bottom', value: '1px solid var(--color-border)' },
-          ],
-        },
-        connectedComponents: [
-          {
-            nodeId: 'i-button',
-            layerPath: ['Payment form', 'Button / Submit'],
-            componentName: 'Button',
-            usage: {
-              imports: [
-                { importedName: 'Button', localName: 'Button', modulePath: '@tashilcar/ui' },
-              ],
-              jsx: '<Button variant={"primary"} />',
-              diagnostics: [],
-            },
-          },
-        ],
-        diagnostics: [],
-      },
-    };
-    receive('INSPECT_CODE_STATE', inspectionState);
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    // Header card: node name, type, component count.
-    expect(screen.getByText('Inspecting')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Payment form', level: 2 })).toBeTruthy();
-    expect(screen.getByText('FRAME')).toBeTruthy();
-
-    // Layout and Style sections render the partitioned CSS with copy actions.
-    expect(screen.getByText('Layout')).toBeTruthy();
-    expect(screen.getByText('Style')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Copy Layout CSS/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Copy Style CSS/ })).toBeTruthy();
-    const content = document.querySelector('.inspect-content')!;
-    expect(content.textContent).toContain('display: flex;');
-    expect(content.textContent).toContain('gap: var(--spacer-3, 1rem);');
-    expect(content.textContent).toContain('border-bottom: 1px solid var(--color-border);');
-
-    // Connected component entry: layer path and byte-identical snippet.
-    expect(screen.getByRole('heading', { name: 'Connected components', level: 3 })).toBeTruthy();
-    expect(screen.getByText('Payment form / Button / Submit')).toBeTruthy();
-    expect(content.textContent).toContain('import { Button } from "@tashilcar/ui";');
-    expect(content.textContent).toContain('<Button');
-    expect(screen.getByRole('button', { name: /Copy Button/ })).toBeTruthy();
-  });
-
-  it('renders structured diagnostics with severity in the inspection view', () => {
-    renderPlugin();
-    receive('INSPECT_CODE_STATE', {
-      status: 'inspection',
-      inspection: {
-        nodeName: 'Card',
-        nodeType: 'FRAME',
-        css: { layout: [{ property: 'display', value: 'flex' }], style: [] },
-        connectedComponents: [],
-        diagnostics: [
-          { severity: 'info', reason: 'unconnected-instance', message: '"Chip" is not connected to a production component.' },
-          { severity: 'warning', reason: 'missing-main-component', message: '"Badge" has no main component.' },
-        ],
-      },
-    } as InspectCodeState);
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    expect(screen.getByText('"Chip" is not connected to a production component.')).toBeTruthy();
-    expect(screen.getByText('"Badge" has no main component.')).toBeTruthy();
-    // The Notes section renders; a Style section with no declarations does not.
-    expect(screen.getByText('Notes')).toBeTruthy();
-    expect(screen.queryByText('Style')).toBeNull();
-  });
-
-  it('omits CSS sections and shows the css-unavailable note when Figma returns no CSS', () => {
-    renderPlugin();
-    receive('INSPECT_CODE_STATE', {
-      status: 'inspection',
-      inspection: {
-        nodeName: 'Old runtime',
-        nodeType: 'GROUP',
-        css: { layout: [], style: [] },
-        connectedComponents: [],
-        diagnostics: [
-          { severity: 'warning', reason: 'css-unavailable', message: 'CSS inspection is not available for this node in the current Figma runtime.' },
-        ],
-      },
-    } as InspectCodeState);
-    fireEvent.click(screen.getByRole('tab', { name: 'Inspect Code' }));
-
-    expect(screen.queryByText('Layout')).toBeNull();
-    expect(screen.queryByText('Style')).toBeNull();
-    expect(screen.getByText(/CSS inspection is not available/)).toBeTruthy();
   });
 
   it('blocks a scaffold request while a save is pending on the same selection, then allows it once the save resolves', () => {

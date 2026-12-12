@@ -64,9 +64,8 @@ a Figma text property, the text is emitted as JSX children; otherwise the
 component is self-closing. The generated code can add an `Icon` import when a
 supported icon slot is driven by an instance swap.
 
-The plugin's **Inspect Code** view mirrors this result in its UI, keeps
-diagnostics outside the copyable TSX, and offers saved Storybook and source
-references as separate actions.
+Dev Mode keeps diagnostics outside the copyable TSX and emits saved Storybook
+and source references as a separate `References` block.
 
 ### 3. Keep the connection healthy
 
@@ -77,7 +76,7 @@ connection as healthy, needing review, broken, or requiring a source refresh.
 
 Reconciliation is deliberately non-destructive: stale mappings stay visible
 until the owner explicitly removes them and saves. Figma-only properties can
-remain unmapped when they describe prototype or inspection states rather than
+remain unmapped when they describe prototype states rather than
 public React props.
 
 ## How the code is organized
@@ -98,13 +97,12 @@ src/codegen.ts <---- mapping data ---- src/mapping-editor.ts / mapping-document.
 | Area | Responsibility |
 | --- | --- |
 | `src/main.ts` | Plugin entry point; Figma selection and component-inventory reads; shared-plugin-data persistence; Dev Mode codegen registration. |
-| `src/ui.tsx` | Preact views for the component inventory, connection editor, Inspect Code, and help. |
+| `src/ui.tsx` | Preact views for the component inventory, connection editor, Sync Tokens, Docs, Design Health, Settings, and help. |
 | `src/ui-controller.ts` / `src/ui-state.ts` | UI messages, per-component drafts, source uploads, mutation state, validation, and reconciliation. |
 | `src/source-schema.ts` | Local TypeScript AST parsing for props interfaces, literal values, prop roles, and simple defaults. |
 | `src/mapping-editor.ts` / `src/mapping-document.ts` | Visual-mapping suggestions and compilation into the stable `propMappings` lookup table. |
 | `src/connection-health.ts` | Comparison of saved and current source/Figma snapshots. |
 | `src/codegen.ts` | Metadata validation/migration, mapped-prop resolution, imports, JSX, and diagnostics. |
-| `src/inspect/` | Dev-Mode-parity selected-layer CSS partitioning and connected-component enumeration. |
 | `src/layout/` | Full selected-tree styled-components React generation with token-aware CSS, atomic component usages, deterministic naming, and traversal limits. |
 | `src/types.ts` | Shared persisted schema, Figma-message contracts, and domain types. |
 
@@ -132,18 +130,15 @@ Read [Visual prop mappings](prop-mapping.md) for the complete mapping contract
 and examples, and [Maintain a connection](maintain-connections.md) for the
 drift and reconciliation workflow.
 
-## React layout generation and inspection
+## React layout generation
 
-Selecting a frame, group, section, or text layer generates a complete
-styled-components React module in both Dev Mode and Inspect Code. Visible
-inner layout layers remain in document order; connected instances become their
-production component usages and remain atomic. Auto-layout structure maps to
-styled declarations, while unsupported or broken descendants surface as notes.
+Selecting a frame, group, section, or text layer in Dev Mode generates a
+complete styled-components React module. Visible inner layout layers remain in
+document order; connected instances become their production component usages
+and remain atomic. Auto-layout structure maps to styled declarations, while
+unsupported or broken descendants surface as notes.
 
-Dev Mode additionally shows the selected node's token-aware **Layout** and
-**Style** CSS from Figma's `getCSSAsync()` output. See
-[Generate and inspect a frame](inspect-frame.md) for the user guide,
-[Styled-Components Layout Roadmap](archive/styled-components-layout-roadmap.md)
+See [Styled-Components Layout Roadmap](archive/styled-components-layout-roadmap.md)
 for the completed implementation history, and
 [Layout Composer Architecture Decisions](layout-composer-decisions.md)
 (ADRs D–F) for the decision history.

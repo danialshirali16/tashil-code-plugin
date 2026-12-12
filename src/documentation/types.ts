@@ -33,11 +33,16 @@ export type DocFrameMetadata = {
 
 export type TokenDocValue = {
   aliasTargetName?: string;
+  /** Present when a color variable composes a separate opacity variable. */
+  composedOpacity?: number;
+  composedOpacityAlias?: string;
+  /** Structured easing data, when the value is an EASING variable. */
+  easing?: import('../sync-tokens/types').EasingValue;
   hexColor?: string;
   modeId: string;
   modeName: string;
   rawValue: string | number | boolean;
-  resolvedType: 'BOOLEAN' | 'COLOR' | 'FLOAT' | 'STRING';
+  resolvedType: 'BOOLEAN' | 'COLOR' | 'FLOAT' | 'STRING' | 'EASING' | 'TIMING';
   unit?: string;
 };
 

@@ -24,7 +24,7 @@ one file per collection and selected mode, then downloads it.
 ## Opening the tab
 
 In the plugin window, click the **Sync Tokens** tab at the top, next to
-**Components** and **Inspect Code**.
+**Components**.
 
 When you open it for the first time, the plugin loads the list of Variable
 collections in the current file. If there are none, you'll see an empty state —

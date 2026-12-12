@@ -29,7 +29,6 @@ import type {
   ComponentInventoryState,
   ConnectionMetadata,
   FigmaComponentSnapshot,
-  InspectCodeState,
   UiTargetState,
 } from '../../src/types';
 
@@ -141,9 +140,9 @@ function send(name: string, payload: unknown): void {
 /**
  * Transient harness-only acknowledgment for canvas-side actions: the real
  * canvas reaction cannot happen in a browser, but the click must be
- * observable for the visual gate. Deliberately does NOT synthesize
- * INSPECT_CODE_STATE — that would bump the Design Health rescan sequence
- * and diverge from production behavior.
+ * observable for the visual gate. Deliberately does NOT synthesize a
+ * selection state — that would bump the Design Health rescan sequence and
+ * diverge from production behavior.
  */
 function notifyHarness(message: string): void {
   const toast = document.createElement('div');
@@ -276,22 +275,6 @@ function targetState(): UiTargetState {
     semanticSnapshot: extractFigmaSemanticSnapshot(BUTTON_NODE, '1094:17504').snapshot,
     status: 'ready',
     targetToken: '1094:17504',
-  };
-}
-
-function inspectCodeState(): InspectCodeState {
-  return {
-    status: 'connected',
-    output: {
-      code: `import { Button } from "@tashilcar/swiss-army-knife";
-
-<Button size={"small"} onClick={onClick}>Delete account</Button>`,
-      diagnostics: 'State is intentionally unmapped because it describes an interaction preview.',
-      references: {
-        storybookUrl: 'https://storybook.example/?path=/story/button',
-      },
-      runtimeRequirements: 'onClick — Set in application.',
-    },
   };
 }
 
@@ -623,7 +606,6 @@ function respond(name: string, payload: unknown): void {
       break;
     case 'REFRESH_SELECTION':
       send('CANVAS_TARGET_STATE', { source: 'initial', state: targetState() });
-      send('INSPECT_CODE_STATE', inspectCodeState());
       break;
     case 'LOAD_TOKEN_COLLECTIONS':
       send('LOAD_TOKEN_COLLECTIONS_RESULT', {
@@ -825,6 +807,5 @@ export function startHarness(): void {
   window.setTimeout(() => {
     send('CANVAS_TARGET_STATE', { source: 'initial', state: targetState() });
     send('COMPONENT_INVENTORY_STATE', { scanId: 'harness', state: INVENTORY });
-    send('INSPECT_CODE_STATE', inspectCodeState());
   }, 0);
 }

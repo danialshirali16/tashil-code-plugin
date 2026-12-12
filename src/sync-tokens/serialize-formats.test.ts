@@ -137,6 +137,121 @@ describe('extended token serializers', () => {
     expect(result.content).not.toContain('\\.');
   });
 
+  it('serializes easing, timing, and composed color values', () => {
+    const motionCollection: TokenCollection = {
+      defaultModeId: 'default',
+      id: 'motion',
+      modes: [{ modeId: 'default', name: 'Default' }],
+      name: 'Motion',
+      tokens: [
+        {
+          id: 'ease', name: 'Ease/Standard', resolvedType: 'EASING', scopes: [],
+          value: {
+            kind: 'easing',
+            value: {
+              type: 'CUSTOM_CUBIC_BEZIER',
+              easingFunctionCubicBezier: { x1: 0.4, y1: 0, x2: 0.2, y2: 1 },
+            },
+          },
+        },
+        {
+          id: 'spring', name: 'Ease/Spring', resolvedType: 'EASING', scopes: [],
+          value: {
+            kind: 'easing',
+            value: { type: 'CUSTOM_SPRING', easingFunctionSpring: { bounce: 0.4 } },
+          },
+        },
+        {
+          id: 'ease-alias', name: 'Ease/Aliased', resolvedType: 'EASING', scopes: [],
+          value: {
+            kind: 'alias',
+            value: {
+              resolvedValue: {
+                kind: 'easing',
+                value: {
+                  type: 'CUSTOM_CUBIC_BEZIER',
+                  easingFunctionCubicBezier: { x1: 0.4, y1: 0, x2: 0.2, y2: 1 },
+                },
+              },
+              targetName: 'Ease/Standard',
+            },
+          },
+        },
+        {
+          id: 'duration', name: 'Duration/Fast', resolvedType: 'TIMING', scopes: [],
+          value: { kind: 'timing', value: 0.3 },
+        },
+        {
+          id: 'veil', name: 'Color/Brand-Veil', resolvedType: 'COLOR', scopes: [],
+          value: { kind: 'composed-color', value: { color: { r: 0.1, g: 0.2, b: 0.9 }, opacity: 0.5 } },
+        },
+      ],
+    };
+
+    const css = serializeTokenCollection(motionCollection, { ...base, outputFormat: 'css' }).content;
+    expect(css).toContain('--ease-standard: cubic-bezier(0.4, 0, 0.2, 1);');
+    expect(css).toContain('--ease-aliased: cubic-bezier(0.4, 0, 0.2, 1);');
+    expect(css).toContain('--duration-fast: 300ms;');
+    expect(css).toContain('--color-brand-veil: #1a33e680;');
+    expect(css).toContain('linear(');
+    expect(css).toContain('100% 1');
+    expect(css).not.toContain('1000%');
+
+    const flat = JSON.parse(
+      serializeTokenCollection(motionCollection, { ...base, outputFormat: 'json-flat' }).content,
+    );
+    expect(flat['ease-standard']).toEqual({
+      cubicBezier: [0.4, 0, 0.2, 1],
+      type: 'CUSTOM_CUBIC_BEZIER',
+    });
+    expect(flat['duration-fast']).toEqual({ unit: 's', value: 0.3 });
+    expect(flat['color-brand-veil']).toEqual({ color: '#1a33e680', opacity: 0.5 });
+
+    const dtcg = JSON.parse(
+      serializeTokenCollection(motionCollection, { ...base, outputFormat: 'json-dtcg' }).content,
+    );
+    expect(dtcg.Ease.Standard).toEqual({
+      $type: 'cubicBezier',
+      $value: [0.4, 0, 0.2, 1],
+    });
+    expect(dtcg.Ease.Spring.$type).toBe('string');
+    expect(dtcg.Ease.Spring.$extensions['com.tashil.easing']).toEqual({
+      spring: { bounce: 0.4 },
+      type: 'CUSTOM_SPRING',
+    });
+    expect(dtcg.Ease.Aliased).toEqual({
+      $type: 'cubicBezier',
+      $value: [0.4, 0, 0.2, 1],
+    });
+    expect(dtcg.Duration.Fast).toEqual({
+      $type: 'duration',
+      $value: { unit: 's', value: 0.3 },
+    });
+    expect(dtcg.Color['Brand-Veil']).toEqual({
+      $type: 'color',
+      $value: '#1a33e680',
+      $extensions: { 'com.tashil.composedColor': { opacity: 0.5 } },
+    });
+
+    const scss = serializeTokenCollection(motionCollection, { ...base, outputFormat: 'scss' }).content;
+    expect(scss).toContain('$ease-standard: cubic-bezier(0.4, 0, 0.2, 1);');
+    expect(scss).toContain('$duration-fast: 300ms;');
+
+    const tailwind = serializeTokenCollection(
+      motionCollection,
+      { ...base, outputFormat: 'tailwind-theme' },
+    ).content;
+    expect(tailwind).toContain('"duration-fast": "300ms"');
+
+    const typescript = serializeTokenCollection(
+      motionCollection,
+      { ...base, outputFormat: 'typescript-nested' },
+    ).content;
+    expect(typescript).toContain('standard: \'cubic-bezier(0.4, 0, 0.2, 1)\'');
+    expect(typescript).toContain('fast: \'300ms\'');
+    expect(typescript).toContain('brandVeil: \'rgba(26, 51, 230, 0.5)\'');
+  });
+
   it('includes $description in DTCG JSON when token has a description', () => {
     const descCollection: TokenCollection = {
       defaultModeId: 'default',

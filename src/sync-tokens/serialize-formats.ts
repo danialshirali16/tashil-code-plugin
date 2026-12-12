@@ -1,5 +1,21 @@
-import { formatColor, formatNumber, formatTokenName, formatTokenValue, serializeCollection } from './serialize';
-import type { ExportOptions, OutputFormat, Token, TokenCollection, TokenValue } from './types';
+import {
+  formatColor,
+  formatComposedColor,
+  formatDuration,
+  formatEasing,
+  formatNumber,
+  formatTokenName,
+  formatTokenValue,
+  serializeCollection,
+} from './serialize';
+import type {
+  EasingValue,
+  ExportOptions,
+  OutputFormat,
+  Token,
+  TokenCollection,
+  TokenValue,
+} from './types';
 
 export type SerializedTokenCollection = { content: string; extension: string };
 
@@ -23,9 +39,47 @@ export function serializeFlatJson(collection: TokenCollection, options: ExportOp
   const jsonOptions: ExportOptions = { ...options, colorFormat: 'hex' };
   const values = Object.fromEntries(collection.tokens.map((token) => [
     formatTokenName(token.name, options.nameStyle),
-    formatTokenValue(token, jsonOptions),
+    formatFlatJsonValue(token.value, token, jsonOptions),
   ]));
   return `${JSON.stringify(values, null, 2)}\n`;
+}
+
+function formatFlatJsonValue(
+  value: TokenValue,
+  token: Token,
+  options: ExportOptions,
+): unknown {
+  switch (value.kind) {
+    case 'easing':
+      return easingJson(value.value);
+    case 'timing':
+      return { unit: 's', value: value.value };
+    case 'composed-color':
+      return {
+        color: formatComposedColor(value.value, 'hex'),
+        opacity: value.value.opacity,
+        ...(value.value.colorAlias === undefined ? {} : { colorAlias: value.value.colorAlias.targetName }),
+        ...(value.value.opacityAlias === undefined ? {} : { opacityAlias: value.value.opacityAlias.targetName }),
+      };
+    case 'alias':
+      return value.value.resolvedValue === undefined
+        ? formatTokenValue(token, options)
+        : formatFlatJsonValue(value.value.resolvedValue, token, options);
+    default:
+      return formatTokenValue({ ...token, value }, options);
+  }
+}
+
+function easingJson(easing: EasingValue): Record<string, unknown> {
+  const bezier = easing.easingFunctionCubicBezier;
+  const spring = easing.easingFunctionSpring;
+  return {
+    type: easing.type,
+    ...(bezier === undefined
+      ? {}
+      : { cubicBezier: [bezier.x1, bezier.y1, bezier.x2, bezier.y2] }),
+    ...(spring === undefined ? {} : { spring: { bounce: spring.bounce } }),
+  };
 }
 
 export function serializeDtcg(collection: TokenCollection, options: ExportOptions): string {
@@ -44,11 +98,59 @@ export function serializeDtcg(collection: TokenCollection, options: ExportOption
     }
     target[segments[segments.length - 1] ?? 'unnamed'] = {
       $type: dtcgType(token),
-      $value: formatTokenValue(token, jsonOptions),
+      $value: dtcgValue(token, jsonOptions),
       ...(token.description ? { $description: token.description } : {}),
+      ...dtcgExtensions(token),
     };
   }
   return `${JSON.stringify(root, null, 2)}\n`;
+}
+
+function unwrapTokenValue(value: TokenValue): Exclude<TokenValue, { kind: 'alias' }> | null {
+  return value.kind === 'alias' ? value.value.resolvedValue ?? null : value;
+}
+
+function dtcgValue(token: Token, options: ExportOptions): unknown {
+  const value = unwrapTokenValue(token.value);
+  if (value?.kind === 'easing') {
+    const easing = value.value;
+    const bezier = easing.easingFunctionCubicBezier;
+    if (easing.type === 'CUSTOM_CUBIC_BEZIER' && bezier !== undefined) {
+      return [bezier.x1, bezier.y1, bezier.x2, bezier.y2];
+    }
+    return formatTokenValue(token, options);
+  }
+  if (value?.kind === 'timing') {
+    return { unit: 's', value: value.value };
+  }
+  if (value?.kind === 'composed-color') {
+    return formatComposedColor(value.value, 'hex');
+  }
+  return formatTokenValue(token, options);
+}
+
+function dtcgExtensions(token: Token): Record<string, unknown> {
+  const value = unwrapTokenValue(token.value);
+  if (value?.kind === 'easing') {
+    const easing = value.value;
+    if (easing.type !== 'CUSTOM_CUBIC_BEZIER') {
+      return { $extensions: { 'com.tashil.easing': easingJson(easing) } };
+    }
+    return {};
+  }
+  if (value?.kind === 'composed-color') {
+    const composed = value.value;
+    return {
+      $extensions: {
+        'com.tashil.composedColor': {
+          opacity: composed.opacity,
+          ...(composed.colorAlias === undefined ? {} : { colorAlias: composed.colorAlias.targetName }),
+          ...(composed.opacityAlias === undefined ? {} : { opacityAlias: composed.opacityAlias.targetName }),
+        },
+      },
+    };
+  }
+  return {};
 }
 
 export function serializeMarkdownTokenList(
@@ -131,6 +233,15 @@ function dtcgType(token: Token): string {
   if (token.resolvedType === 'COLOR') return 'color';
   if (token.resolvedType === 'BOOLEAN') return 'boolean';
   if (token.resolvedType === 'STRING') return 'string';
+  if (token.resolvedType === 'EASING') {
+    const value = unwrapTokenValue(token.value);
+    return value?.kind === 'easing'
+      && value.value.type === 'CUSTOM_CUBIC_BEZIER'
+      && value.value.easingFunctionCubicBezier !== undefined
+      ? 'cubicBezier'
+      : 'string';
+  }
+  if (token.resolvedType === 'TIMING') return 'duration';
   return 'number';
 }
 
@@ -333,5 +444,11 @@ function formatTokenValueOfAsJs(
       return JSON.stringify(value.value);
     case 'boolean':
       return value.value ? 'true' : 'false';
+    case 'easing':
+      return `'${formatEasing(value.value)}'`;
+    case 'timing':
+      return `'${formatDuration(value.value)}'`;
+    case 'composed-color':
+      return `'${formatComposedColor(value.value, 'rgba')}'`;
   }
 }

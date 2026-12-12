@@ -87,15 +87,11 @@ import {
   type PreviewConnectionImportResultHandler,
   type GenerateStoriesHandler,
   type GenerateStoriesResultHandler,
-  type GenerateCodeConnectHandler,
-  type GenerateCodeConnectResultHandler,
   type StorybookVariantOption,
   type LoadOutputPreferencesHandler,
   type LoadOutputPreferencesResultHandler,
   type SaveOutputPreferencesHandler,
   type SaveOutputPreferencesResultHandler,
-  type InspectCodeState,
-  type InspectCodeStateHandler,
   type LoadTokenCollectionsHandler,
   type LoadTokenCollectionsResultHandler,
   type MappingDocument,
@@ -169,7 +165,6 @@ export type ConnectionController = {
   errorMessage: string;
   fieldErrors: FormErrors;
   formValues: ConnectionFormValues;
-  inspectCodeState: InspectCodeState;
   inventoryState: ComponentInventoryState;
   isClearConfirmationOpen: boolean;
   isDirty: boolean;
@@ -194,7 +189,6 @@ export type ConnectionController = {
   ) => void;
   exportDebugBundle: () => void;
   exportReport: (format: 'markdown' | 'json') => void;
-  generateCodeConnect: (targetToken: string) => void;
   isSourceReplacementPending: boolean;
   sourceReplacementCancelRef: { current: HTMLButtonElement | null };
   confirmSourceReplacement: () => void;
@@ -337,9 +331,6 @@ export function useConnectionController(): ConnectionController {
   const [errorMessage, setErrorMessage] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [isClearConfirmationOpen, setIsClearConfirmationOpen] = useState(false);
-  const [inspectCodeState, setInspectCodeState] = useState<InspectCodeState>({
-    status: 'invalid-selection',
-  });
   // --- Sync Tokens state ---
   const [tokenCollections, setTokenCollections] = useState<readonly TokenCollectionSummary[]>([]);
   const [tokenCollectionsStatus, setTokenCollectionsStatus] =
@@ -421,7 +412,12 @@ export function useConnectionController(): ConnectionController {
   useEffect(() => {
     const offCanvasTargetState = on<CanvasTargetStateHandler>(
       'CANVAS_TARGET_STATE',
-      ({ source, state }) => {
+      ({ source, state, suppressDesignHealthRescan }) => {
+        // The Design Health tab rescans on every real selection change, but
+        // not on the FOCUS_NODE reveal selection.
+        if (!suppressDesignHealthRescan) {
+          setDesignHealthSelectionSequence((sequence) => sequence + 1);
+        }
         if (
           source === 'selectionchange'
           && state.status === 'ready'
@@ -472,16 +468,6 @@ export function useConnectionController(): ConnectionController {
         setStorybookGeneration({ message: result.message || 'Could not generate stories.', status: 'error' });
       }
     });
-    const offCodeConnect = on<GenerateCodeConnectResultHandler>('GENERATE_CODE_CONNECT_RESULT', (result) => {
-      if (!result.ok || !result.code || !result.fileName) {
-        setStatusMessage('');
-        setErrorMessage(result.message || 'Could not generate Code Connect output.');
-        return;
-      }
-      downloadBlob(new Blob([result.code], { type: 'text/typescript' }), result.fileName);
-      setErrorMessage('');
-      setStatusMessage(`Downloaded ${result.fileName}.`);
-    });
     const offOutputPreferences = on<LoadOutputPreferencesResultHandler>('LOAD_OUTPUT_PREFERENCES_RESULT', ({ preferences }) => {
       setOutputPreferencesState(preferences);
     });
@@ -492,16 +478,6 @@ export function useConnectionController(): ConnectionController {
 
     const offSaveResult = on<SaveResultHandler>('SAVE_RESULT', (result) => {
       handleSaveResult(result);
-    });
-
-    const offInspectCodeState = on<InspectCodeStateHandler>('INSPECT_CODE_STATE', (state) => {
-      setInspectCodeState(state);
-      // Explicit subscription signal for the Design Health tab: rescan on
-      // selection change instead of piggybacking on inspectCodeState updates —
-      // but never on the FOCUS_NODE reveal selection, whose message says so.
-      if (!state.suppressDesignHealthRescan) {
-        setDesignHealthSelectionSequence((sequence) => sequence + 1);
-      }
     });
 
     const offScaffoldResult = on<ScaffoldResultHandler>('SCAFFOLD_RESULT', (result) => {
@@ -713,11 +689,9 @@ export function useConnectionController(): ConnectionController {
       offConnectionImportPreview();
       offConnectionImportApply();
       offStories();
-      offCodeConnect();
       offOutputPreferences();
       offSaveOutputPreferences();
       offSaveResult();
-      offInspectCodeState();
       offScaffoldResult();
       offTokenCollections();
       offDocStyleSources();
@@ -816,11 +790,6 @@ export function useConnectionController(): ConnectionController {
   function generateStories(targetToken: string, selectedVariantTokens?: string[]): void {
     setStorybookGeneration({ status: 'loading' });
     emit<GenerateStoriesHandler>('GENERATE_STORIES', { selectedVariantTokens, targetToken });
-  }
-  function generateCodeConnect(targetToken: string): void {
-    setErrorMessage('');
-    setStatusMessage('Generating Code Connect output…');
-    emit<GenerateCodeConnectHandler>('GENERATE_CODE_CONNECT', { targetToken });
   }
   function setOutputPreferences(preferences: OutputPreferences): void {
     setOutputPreferencesState(preferences);
@@ -1925,7 +1894,6 @@ export function useConnectionController(): ConnectionController {
     errorMessage,
     fieldErrors,
     formValues,
-    inspectCodeState,
     isClearConfirmationOpen,
     isDirty,
     isReady,
@@ -1947,7 +1915,6 @@ export function useConnectionController(): ConnectionController {
     applySemanticProposal,
     exportDebugBundle,
     exportReport,
-    generateCodeConnect,
     isSourceReplacementPending,
     sourceReplacementCancelRef,
     confirmSourceReplacement,

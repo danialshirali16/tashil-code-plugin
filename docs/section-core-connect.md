@@ -1,15 +1,14 @@
 # Core Connect / Codegen — How It Works (Developer Guide)
 
 Status: Active
-Last updated: 2026-09-21
+Last updated: 2026-12-13
 Companion: [user guide](connect-component.md) · [prop mapping](prop-mapping.md) · [maintain](maintain-connections.md) · [Section guide index](sections-index.md)
 
 This is the connect-component pipeline that lives in the **`src/` root** (not
 in a feature subfolder). It owns the Figma plugin entry point, the Preact UI,
 local source parsing, the visual mapping authoring flow, the legacy codegen,
 drift detection, and the shared message types that every other section uses.
-The other four sections (inspect, layout, semantic, sync-tokens) plug into the
-connection model defined here.
+The remaining sections plug into the connection model defined here.
 
 ## At a glance — the authoring → runtime boundary
 
@@ -22,11 +21,11 @@ Visual mapping document   (mapping-document.ts / mapping-editor.ts)
         ▼
 PropMappings JSON         (the stable runtime table)
         │
-        ├──► Dev Mode + Inspect:  createConnectedOutput (main.ts:347)
+        ├──► Dev Mode:             createConnectedOutput (main.ts:347)
         │       ├─ semanticRecipe? → resolveSemanticUsage (semantic section)
         │       └─ else            → createUsageSnippet  (codegen.ts, legacy)
         │
-        └──► Layout Composer:      createConnectedUsage (layout section)
+        └──► Layout generation:    createConnectedUsage (layout section)
 
 Persisted as shared plugin data, namespace 'tashil_storybook', key 'connection',
 schemaVersion 5. Older schemas (1–4) migrate in memory; rewritten only on save.
@@ -42,9 +41,9 @@ simple subset.
 | File | Role |
 | --- | --- |
 | `src/main.ts` | **Plugin main-thread coordinator.** Evaluates codegen registration for Dev Mode and dispatches typed event listeners in Design Mode. |
-| `src/main/codegen-adapter.ts` | Dev Mode `figma.codegen.on('generate', …)` handler, multi-selection blocks, layout and inspection blocks. `createConnectedOutput` is the single generation pipeline. |
-| `src/main/connection-adapter.ts` | Storybook shared plugin data persistence (`saveConnection`, `clearConnection`), component inventory scanning (`scanComponents`), CSF 3 story generation, Code Connect, and portability. |
-| `src/main/selection-adapter.ts` | Canvas selection resolution, component property extraction, instance swap resolution, and inspect code state dispatch. |
+| `src/main/codegen-adapter.ts` | Dev Mode `figma.codegen.on('generate', …)` handler, multi-selection blocks, and React layout generation. `createConnectedOutput` is the single generation pipeline. |
+| `src/main/connection-adapter.ts` | Storybook shared plugin data persistence (`saveConnection`, `clearConnection`), component inventory scanning (`scanComponents`), CSF 3 story generation, and portability. |
+| `src/main/selection-adapter.ts` | Canvas selection resolution, component property extraction, instance swap resolution, and canvas target state dispatch. |
 | `src/main/token-adapter.ts` | Variable collection scanning, raw collection loading, token export, and token export history in `clientStorage`. |
 | `src/main/doc-adapter.ts` | Design system documentation frame generation, style source extraction, markdown docs emission, and in-place frame updating. |
 | `src/main/design-health-adapter.ts` | Design health evaluation: in-memory token harvesting, recursive variable alias unwrapping, node traversal, token binding, and deprecation detection. |
@@ -52,14 +51,13 @@ simple subset.
 | `src/main/types.ts` | Internal main-thread types, helper formatters, and error creators. |
 | `src/ui.tsx` | **Preact UI root coordinator.** Hosts the top navigation tab bar, window resize handling, and workflow tab dispatching. |
 | `src/views/ConnectView.tsx` | Connect Component view: component target setup, property/semantic mapping integration, Storybook generator drawer, component inventory scanning, and import/export preview. |
-| `src/views/InspectView.tsx` | Inspect Code view: React layout preview, CSS layout and style partitions, accessibility badges, and connected component snippets. |
 | `src/views/SyncTokensView.tsx` | Sync Tokens view: variable collection selection, mode toggles, format picker, unit/naming options, and token export diffs. |
 | `src/views/DocsView.tsx` | Documentation view: tokens/styles/components documentation frame generation, search filters, grouping depth selector, and in-place reconciliation. |
 | `src/views/DesignHealthView.tsx` | Design Health view: live token coverage score ring, unbound token suggestions with confidence badges, library statistics, and actionable update/deprecation cards. |
 | `src/views/DesignHealthView.test.tsx` | Design Health view unit tests: badge synchronization, property filtering, alternative token selection, tri-state library reporting, and individual/batch update actions. |
 | `src/views/SettingsView.tsx` | Output settings view: modern Bento Grid layout for code formatting, styled-component naming presets, workspace preferences, real-time code preview, and clientStorage reset. |
 | `src/views/HowItWorksView.tsx` | How it works view: workflow guide, field glossary, and maintenance walkthrough. |
-| `src/components/common.tsx` | Reusable UI widgets: `CodeBlock`, `CopyButton`, `ConnectionReferencesPanel`, `AccessibilityBadges`, `Field`, and syntax highlighting. |
+| `src/components/common.tsx` | Reusable UI widgets: `CodeBlock`, `CopyButton`, `EmptyState`, `Field`, and syntax highlighting. |
 | `src/ui-controller.ts` | Wires Preact hooks to the typed message handlers; owns source upload, mapping edits, save/clear, reconciliation, portability downloads, Storybook results, and Sync Tokens packaging/download. |
 | `src/ui-state.ts` | Pure form-draft state machine: dirty-tracking, validation, pending-mutation identity. `ConnectionFormValues` (13 fields), `FormDraft`, `FormValidationResult`. |
 | `src/source-schema.ts` | `parseSourceComponent` — local TS AST parser → `SourceComponentSnapshot`. Drops `UNSUPPORTED_STANDARD_PROPS` (`className, id, key, ref, style`). Pure, Figma-free. |
@@ -122,9 +120,8 @@ simple subset.
 12. **Health exceptions are explicit connection data.** Only saved
     `intentionalFigmaPropertyPrefixes` may suppress matching newly added Figma
     property findings; never infer exceptions from names.
-13. **CI and Code Connect reuse existing contracts.** The reviewer reruns
-    `parseSourceComponent`, while `.figma.tsx` generation consumes the shared
-    `ComponentUsage`. Neither path owns a second mapper.
+13. **CI reuses existing contracts.** The manifest reviewer reruns
+    `parseSourceComponent`; it does not own a second mapper.
 14. **Inventory search uses the native Figma Textbox.** Keep the controlled
     Components inventory search on `Textbox` from `@create-figma-plugin/ui`,
     including its search icon and accessible label; do not replace it with a
@@ -142,8 +139,9 @@ simple subset.
   (and the layout `createConnectedUsage`) branch on whether
   `metadata.semanticRecipe` is set. If set → semantic pipeline; else → legacy
   `createUsageSnippet` byte-for-byte. See the semantic section.
-- **`createConnectedOutput` is called from two places in `main.ts`** (Dev Mode
-  generate + Inspect). Keep them in parity — it's the single pipeline.
+- **`createConnectedOutput` is the single Dev Mode pipeline.** Both the
+  single-node connected block and the multi-selection combiner call it; keep
+  them in parity.
 - **`DEFAULT_CHILDREN_TEXT_PROPERTY = 'label'`** (`types.ts`) is the default
   children-text prop name used during scaffolding.
 

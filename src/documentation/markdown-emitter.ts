@@ -56,10 +56,13 @@ function emitSectionMarkdown(
           const alias = val.aliasTargetName ? ` (\`${val.aliasTargetName}\`)` : '';
           return `\`${hex}\`${alias}`;
         }
+        const displayValue = val.resolvedType === 'TIMING' && val.unit !== undefined
+          ? `${val.rawValue}${val.unit}`
+          : val.rawValue;
         if (val.aliasTargetName) {
-          return `\`${val.rawValue}\` (\`${val.aliasTargetName}\`)`;
+          return `\`${displayValue}\` (\`${val.aliasTargetName}\`)`;
         }
-        return `\`${val.rawValue}\``;
+        return `\`${displayValue}\``;
       }),
     ];
     lines.push(`| ${row.join(' | ')} |`);
